@@ -14,7 +14,9 @@ class FullscreenController : public QObject {
     Q_PROPERTY(bool nativeMode READ nativeMode WRITE setNativeMode NOTIFY nativeModeChanged)
     Q_PROPERTY(bool supportsNativeMode READ supportsNativeMode CONSTANT)
 public:
-    explicit FullscreenController(QObject *parent = nullptr);
+    enum class PreferenceStore { System, Memory };
+    explicit FullscreenController(QObject *parent = nullptr,
+                                  PreferenceStore preferenceStore = PreferenceStore::System);
     ~FullscreenController() override;
     void attach(QQuickWindow *window);
     int safeTopInset() const;

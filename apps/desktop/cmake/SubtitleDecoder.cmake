@@ -2,8 +2,12 @@
 # against a different bundled ABI. No additional codec runtime is shipped.
 if(APPLE)
     include(FetchContent)
+    set(ffmpeg_archive https://ffmpeg.org/releases/ffmpeg-6.0.tar.xz)
+    if(NEDEN_CACHED_SOURCE_ARCHIVES)
+        set(ffmpeg_archive "${NEDEN_CACHED_SOURCE_ARCHIVES}/ffmpeg-6.0.tar.xz")
+    endif()
     FetchContent_Declare(neden_ffmpeg_headers
-        URL https://ffmpeg.org/releases/ffmpeg-6.0.tar.xz
+        URL "${ffmpeg_archive}"
         URL_HASH SHA256=57be87c22d9b49c112b6d24bc67d42508660e6b718b3db89c44e47e289137082
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
     FetchContent_MakeAvailable(neden_ffmpeg_headers)

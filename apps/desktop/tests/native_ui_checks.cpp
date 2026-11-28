@@ -18,8 +18,13 @@
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQuickItem>
+#include <QQuickPaintedItem>
+#include <QPainter>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSaveFile>
+#include <QSet>
+#include <mpv/render.h>
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QScreen>
@@ -125,6 +130,7 @@ private:
     double stoppedAt = 0;
 
     void createWindow() {
+        QVERIFY(profile.isValid());
         appearance = std::make_unique<SubtitleAppearance>(profile.path());
         playback = std::make_unique<MpvPlayback>();
         recent = std::make_unique<RecentVideos>(profile.path());
@@ -135,7 +141,10 @@ private:
         study->subtitleTools()->setDecoder(EmbeddedSubtitles::read);
         session->setStudyServices(study.get());
         session->setRecentVideos(recent.get());
-        fullscreen = std::make_unique<FullscreenController>();
+        const auto preferenceStore = qEnvironmentVariableIsSet("NEDEN_ATLAS_STATES")
+                                         ? FullscreenController::PreferenceStore::Memory
+                                         : FullscreenController::PreferenceStore::System;
+        fullscreen = std::make_unique<FullscreenController>(nullptr, preferenceStore);
         engine = std::make_unique<QQmlApplicationEngine>();
         engine->setInitialProperties({{"appearance", QVariant::fromValue(appearance.get())},
                                       {"session", QVariant::fromValue(session.get())},
@@ -251,7 +260,7 @@ private:
     }
 
     void configureStudyResponses(StudyResponseServer &server) {
-        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QVERIFY(server.isListening() || server.listen(QHostAddress::LocalHost));
         QVERIFY(study->settings()->configure(QString("http://127.0.0.1:%1").arg(server.serverPort()), "mock",
                                              "https://example.org/%s", false));
         QVERIFY(study->settings()->configureLearning({{"wordProvider", "ai"},
@@ -275,6 +284,7 @@ private:
     }
 
 private slots:
+    void captureAtlas();
     void captureWebsiteScreenshots() {
         if (!qEnvironmentVariableIsSet("NEDEN_CAPTURE_WEBSITE"))
             QSKIP("Opt-in website capture uses original sample media and deterministic study responses.");
@@ -341,6 +351,7 @@ private slots:
 
     void init() {
         const QStringList headlessChecks{
+            "captureAtlas",
             "openingMediaShowsTranscriptOnlyWithoutPrimarySubtitles",
             "openingWaitsForMpvPrimarySubtitleSelection",
             "switchingVideosKeepsTheInspectorClosedForAnMpvSelectedTrack",
@@ -382,6 +393,8 @@ private slots:
     void initTestCase() {
         if (qEnvironmentVariableIsSet("NEDEN_CHECK_HEADLESS")) {
             createWindow();
+            if (qEnvironmentVariableIsSet("NEDEN_ATLAS_STATES"))
+                return;
             QFile videoFile(profile.filePath("headless-placeholder.webm"));
             QVERIFY(videoFile.open(QIODevice::WriteOnly));
             videoFile.close();
@@ -3148,6 +3161,8 @@ private slots:
 
     void cleanupTestCase() { destroyWindow(); }
 };
+
+#include "atlas/capture.inc"
 
 int main(int argc, char **argv) {
     qputenv("QSG_RENDER_LOOP", "basic");

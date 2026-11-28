@@ -49,6 +49,7 @@ void rebuildMouseTracking(QQuickWindow *window) {
 @end
 
 struct FullscreenController::NativeState {
+    bool persistsPreference = true;
     NSApplicationPresentationOptions savedPresentation = NSApplicationPresentationDefault;
     __weak NSButton *zoomButton = nil;
     __weak id savedTarget = nil;
@@ -62,9 +63,11 @@ struct FullscreenController::NativeState {
     NSMutableArray *observers = [NSMutableArray new];
 };
 
-FullscreenController::FullscreenController(QObject *parent)
+FullscreenController::FullscreenController(QObject *parent, PreferenceStore preferenceStore)
     : QObject(parent), native(std::make_unique<NativeState>()) {
-    preferredNativeMode = QSettings("Neden", "QtPlayer").value("nativeFullscreen", false).toBool();
+    native->persistsPreference = preferenceStore == PreferenceStore::System;
+    if (native->persistsPreference)
+        preferredNativeMode = QSettings("Neden", "QtPlayer").value("nativeFullscreen", false).toBool();
 }
 
 void FullscreenController::setNativeMode(bool enabled) {
@@ -72,7 +75,8 @@ void FullscreenController::setNativeMode(bool enabled) {
         return;
 
     preferredNativeMode = enabled;
-    QSettings("Neden", "QtPlayer").setValue("nativeFullscreen", enabled);
+    if (native->persistsPreference)
+        QSettings("Neden", "QtPlayer").setValue("nativeFullscreen", enabled);
     if (window && !fullscreenActive && !transitioning)
         bindZoomButton();
     emit nativeModeChanged();
