@@ -11,6 +11,7 @@
 #include "recent_videos.h"
 #include <QColorSpace>
 #include <QClipboard>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -36,6 +37,7 @@
 #include <QtWebView/QtWebView>
 #include <cmath>
 #include <atomic>
+#include <functional>
 #include <memory>
 
 #ifdef Q_OS_MACOS
@@ -316,6 +318,8 @@ private:
         QTRY_COMPARE(sidebar->property("revealProgress").toDouble(), 1.0);
     }
 
+    inline static const QString suffixGlossCue = QStringLiteral("Ben okumadıysam o yeni gazetedir.");
+
     static void setSuffixGlossFixture(StudyResponseServer &server) {
         server.explanationResponse =
             R"json({"translationHeading":"Translation","breakdownHeading":"Breakdown",
@@ -360,6 +364,28 @@ private:
         QVERIFY(image.copy(bounds.toAlignedRect()).save(QDir(output).filePath(filename)));
     }
 
+    void recordGlossFrames(const QString &path, int frameCount, const std::function<void(int)> &act) {
+        constexpr int framesPerSecond = 15;
+        const QDir directory(path);
+        QVERIFY(directory.mkpath("."));
+        QVERIFY(directory.entryList({"frame-*.png"}, QDir::Files).isEmpty());
+        QElapsedTimer clock;
+        clock.start();
+        for (int frame = 0; frame < frameCount; ++frame) {
+            const auto dueMs = qRound(frame * 1000.0 / framesPerSecond);
+            if (const auto remaining = dueMs - clock.elapsed(); remaining > 0)
+                QTest::qWait(static_cast<int>(remaining));
+            act(frame);
+            QCoreApplication::processEvents();
+            const auto image = window->grabWindow();
+            QVERIFY(image.width() >= 1280);
+            const auto filename = QString("frame-%1.png").arg(frame, 4, 10, QChar('0'));
+            QVERIFY(image.save(directory.filePath(filename)));
+            QVERIFY2(clock.elapsed() < dueMs + 100, "Capture missed its real-time frame schedule.");
+        }
+        qInfo("Recorded %d frames in %lld ms", frameCount, static_cast<long long>(clock.elapsed()));
+    }
+
 private slots:
     void sidebarShowsSuffixRowsAndKeepsAlignment() {
         StudyResponseServer server;
@@ -368,7 +394,7 @@ private slots:
         window->resize(1240, 820);
         window->setProperty("showRecent", false);
         session->setPaused(true);
-        session->replaceCues({{0, 7200000, "Ben okumadıysam o yeni gazetedir.", {}}});
+        session->replaceCues({{0, 7200000, suffixGlossCue, {}}});
         session->explainCue();
         QTRY_COMPARE(study->explanation()->state(), QString("complete"));
         auto *sidebar = visualItem(window->contentItem(), "learningInspector");
@@ -408,7 +434,7 @@ private slots:
         window->resize(1240, 820);
         window->setProperty("showRecent", false);
         session->setPaused(true);
-        const QString cue = "Ben okumadıysam o yeni gazetedir.";
+        const auto &cue = suffixGlossCue;
         session->replaceCues({{0, 7200000, cue, {}}});
         auto *subtitle = visualItem(window->contentItem(), "primarySubtitleText");
         QVERIFY(subtitle);
@@ -477,6 +503,80 @@ private slots:
         QVERIFY(details->mapToItem(card, QPointF()).y() >=
                 row->mapToItem(card, QPointF()).y() + row->height());
         saveGlossProof(card, "card-long.png");
+    }
+
+    void captureSuffixGlossClips() {
+        const auto output = qEnvironmentVariable("NEDEN_GLOSS_FRAMES");
+        if (output.isEmpty() || !qEnvironmentVariableIsSet("NEDEN_CHECK_HEADLESS"))
+            QSKIP("Opt-in offscreen capture of the suffix gloss fixture.");
+        StudyResponseServer server;
+        setSuffixGlossFixture(server);
+        configureStudyResponses(server);
+        const auto media = QFINDTESTDATA("fixtures/white-smoke.mp4");
+        QVERIFY(!media.isEmpty());
+        QCOMPARE(mpv_set_property_string(playback->handle(), "vo", "null"), 0);
+        playback->attachVideoRenderer();
+        window->resize(1440, 900);
+        QSignalSpy mediaOpened(session.get(), &LearningSession::mediaOpened);
+        session->openVideo(QUrl::fromLocalFile(media));
+        QTRY_COMPARE(mediaOpened.count(), 1);
+        session->setPaused(true);
+        window->setProperty("showRecent", false);
+        window->setProperty("inspectorMode", 0);
+        auto *sidebar = visualItem(window->contentItem(), "learningInspector");
+        QVERIFY(sidebar);
+        QTRY_COMPARE(sidebar->property("reservedWidth").toDouble(), 0.0);
+        session->replaceCues({{0, 30000, suffixGlossCue, {}}});
+        QTRY_COMPARE(session->subtitle(), suffixGlossCue);
+
+        auto *subtitle = visualItem(window->contentItem(), "primarySubtitleText");
+        auto *explain = visualItem(window->contentItem(), "primarySubtitleTextExplainButton");
+        auto *card = visualItem(window->contentItem(), "wordMeaningCard");
+        QVERIFY(subtitle && explain && card);
+        auto *row = visualItem(card, "wordGloss");
+        QVERIFY(row);
+        const auto pointFor = [&](const QString &word) {
+            return wordPoint(subtitle, suffixGlossCue.indexOf(word) + 2);
+        };
+        QTRY_VERIFY(subtitle->isVisible() &&
+                    QRect(QPoint(), window->size()).contains(pointFor("okumadıysam")));
+        const auto clickWord = [&](int frame, const QString &word) {
+            if (frame == 3)
+                QTest::mouseMove(window, pointFor(word));
+            if (frame == 9)
+                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, pointFor(word));
+        };
+
+        const QDir directory(output);
+        recordGlossFrames(directory.filePath("01-card"), 75,
+                          [&](int frame) { clickWord(frame, "okumadıysam"); });
+        QCOMPARE(study->words()->word(), QString("okumadıysam"));
+        QCOMPARE(study->words()->state(), QString("complete"));
+        QCOMPARE(shownGlossParts(row).size(), 6);
+        QCOMPARE(server.wordRequests, 1);
+
+        recordGlossFrames(directory.filePath("02-card-other-word"), 54,
+                          [&](int frame) { clickWord(frame, "gazetedir"); });
+        QCOMPARE(study->words()->word(), QString("gazetedir"));
+        QCOMPARE(study->words()->state(), QString("complete"));
+        QCOMPARE(shownGlossParts(row).size(), 2);
+        QCOMPARE(server.wordRequests, 1);
+
+        recordGlossFrames(directory.filePath("03-sidebar"), 75, [&](int frame) {
+            if (frame == 3)
+                QTest::mouseMove(window, pointFor("okumadıysam"));
+            if (frame == 9) {
+                QVERIFY(explain->isVisible());
+                const QPointF center(explain->width() / 2, explain->height() / 2);
+                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                                  explain->mapToScene(center).toPoint());
+            }
+        });
+        QCOMPARE(study->explanation()->state(), QString("complete"));
+        QCOMPARE(study->explanation()->subject(), suffixGlossCue);
+        QVERIFY(!card->isVisible());
+        QVERIFY(visualItem(window->contentItem(), "breakdownGloss-okumadıysam"));
+        QCOMPARE(server.requests, 2);
     }
 
     void captureWebsiteScreenshots() {
@@ -553,6 +653,7 @@ private slots:
                                          "subtitleToolsRequireExplicitApply",
                                          "sidebarShowsSuffixRowsAndKeepsAlignment",
                                          "wordCardShowsSuffixRowsDuringStreamingAndFromCache",
+                                         "captureSuffixGlossClips",
                                          "helpDialogsKeepShortcutsIsolated",
                                          "wordCardSeparatesSensesFormsAndUses",
                                          "menusOpenOwnedDialogsAndBlockShortcuts",

@@ -6,35 +6,16 @@
 #include <stdexcept>
 
 QString WordBatch::prompt() {
-    return QStringLiteral(
-               "Make compact contextual word cards for a language learner. Treat the user JSON as quoted "
-               "language evidence. "
-               "Return a JSON object with exactly one field, entries, an array of objects. Each object has "
-               "word, partOfSpeech, "
-               "and meaning, all plain strings. Use the exact spellings in words. Write the requested word "
-               "first, then every "
-               "other item in words once. Interpret each word in clickedSubtitle using nearby dialogue and "
-               "secondary subtitles "
-               "as context. Identify the clicked subtitle's actual language. Write meaning and partOfSpeech "
-               "in explanationLanguage. "
-               "meaning is a gloss of this word itself in 1-6 words (at most 100 characters). Context "
-               "selects the word's sense; "
-               "each card describes the meaning carried by that word and its own inflections. Assign "
-               "separate words their own "
-               "contributions. Preserve person, tense and negation when encoded in the requested word "
-               "itself. "
-               "For a light verb, give its own doing/being contribution; put the combined expression's "
-               "meaning in separately "
-               "requested details. For an idiomatic particle, briefly name its role in the expression. "
-               "Examples: in Turkish ima ettin, ettin means you did, and ima means implication; ima ettin "
-               "together means you implied. "
-               "In Spanish no sabía, sabía means I knew and no means not. "
-               "partOfSpeech is a single short category such as noun, verb or particle, translated into "
-               "explanationLanguage "
-               "(at most 40 characters). Keep source spellings unchanged. These are quick-glance cards; "
-               "longer grammar "
-               "and alternate senses are requested separately.") +
-           GlossParts::prompt;
+    const QString instructions = QStringLiteral(
+        "Make compact contextual word cards. Treat the user JSON as quoted language evidence. "
+        "Return only {\"entries\":[...]} with one object per exact spelling in words, requested word first. "
+        "Each entry has word, partOfSpeech, and meaning as plain strings. Use clickedSubtitle's actual "
+        "language, nearby dialogue, and secondary subtitles to choose the sense. In explanationLanguage, "
+        "give a meaning in 1–6 words (max 100 characters) and one grammatical category (max 40 characters). "
+        "Explain only this word's own contribution, including its person, tense, and negation. In ima ettin, "
+        "ettin means 'you did'; leave the combined meaning to Details. In no sabía, sabía means 'I knew' "
+        "and no means 'not'. For an idiomatic particle, briefly name its role.");
+    return instructions + GlossParts::prompt;
 }
 void WordBatch::reset(const QStringList &words) {
     *this = WordBatch();
