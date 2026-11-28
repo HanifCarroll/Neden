@@ -63,11 +63,13 @@ private:
     struct CachedLine {
         QMap<QString, QVariantMap> cards;
         QSet<QString> detailedWords;
+        bool hasCard(const QString &word) const { return cards.value(word).contains("parts"); }
+        bool needsParts(const QString &word) const { return cards.contains(word) && !hasCard(word); }
     };
     QString contextCacheKey(const QJsonObject &context, const QString &endpoint,
                             const QString &model, bool noKeyRequired) const;
     void observe(QNetworkReply *reply);
-    void consumeBatch();
+    void consumeBatch(bool singleWord);
     void showSelectedCard();
     void abortDetails();
     void abortBatch();

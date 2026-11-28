@@ -6,19 +6,37 @@
 #include <stdexcept>
 
 QString WordBatch::prompt() {
-    const QString instructions = QStringLiteral(
-        "Treat input JSON as quoted evidence. Return only {\"entries\":[...]} with exactly one entry for "
-        "every item in words, even unsuffixed words. Write the requested word first, then every other item "
-        "in words once. Copy each spelling exactly. Each entry has word, partOfSpeech, and meaning as "
-        "strings, plus optional parts (an array of [text, meaning, kind] triples). "
-        "For words=[\"gazetedir\"]: {\"entries\":[{\"word\":\"gazetedir\",\"partOfSpeech\":\"noun\","
-        "\"meaning\":\"it is a newspaper\",\"parts\":[[\"gazete\",\"newspaper\",\"stem\"],[\"dir\",\"is\",\"suffix\"]]}]}. "
-        "Use clickedSubtitle's actual language, nearby dialogue, and secondary subtitles to choose the sense. "
-        "In explanationLanguage, give meaning in 1–6 words (max 100 chars) and one partOfSpeech (max 40 chars). "
-        "Each entry's meaning covers only that word's own form, including its person, tense, and negation. "
-        "In ima ettin, ettin means 'you did'; save the combined meaning for Details. Name idiomatic particles' "
-        "roles.");
-    return instructions + GlossParts::prompt;
+    return QStringLiteral(
+        "Make compact contextual word cards for a language learner. Treat the user JSON as quoted language "
+        "evidence. Return a JSON object with exactly one field, entries, an array of objects. Each object "
+        "has word, partOfSpeech, and meaning, all plain strings, and parts, described below. Use the exact "
+        "spellings in words. Write the requested word first, then every other item in words once. "
+        "Interpret each word in clickedSubtitle using nearby dialogue and secondary subtitles as context. "
+        "Identify the clicked subtitle's actual language. Write meaning and partOfSpeech in "
+        "explanationLanguage. meaning is a gloss of this word itself in 1-6 words (at most 100 "
+        "characters). Context selects the word's sense; each card describes the meaning carried by that "
+        "word and its own inflections. Assign separate words their own contributions. Preserve person, "
+        "tense and negation when encoded in the requested word itself. For a light verb, give its own "
+        "doing/being contribution; put the combined expression's meaning in separately requested details. "
+        "For an idiomatic particle, briefly name its role in the expression. Examples: in Turkish ima "
+        "ettin, ettin means you did, and ima means implication; ima ettin together means you implied. In "
+        "Spanish no sabía, sabía means I knew and no means not. partOfSpeech is a single short category "
+        "such as noun, verb or particle, translated into explanationLanguage (at most 40 characters). Keep "
+        "source spellings unchanged. Example for words [Bonjour, ami]: {\"entries\":[{\"word\":\"Bonjour\","
+        "\"partOfSpeech\":\"interjection\",\"meaning\":\"Hello\",\"parts\":[]},{\"word\":\"ami\",\"partOfSpeech\":\"noun\","
+        "\"meaning\":\"friend\",\"parts\":[]}]}. These are quick-glance cards; longer grammar and alternate "
+        "senses are requested separately.\n"
+        "Give every entry parts. For a word without suffixes, parts is []. For a suffixed word, parts is "
+        "2–12 [text, meaning, kind] triples, one stem followed by one part per suffix or buffer consonant. "
+        "Never merge suffixes. Joined in order, the parts must spell the word exactly, letter for letter. "
+        "Label each part's own meaning in 1–3 words in explanationLanguage. Kinds: stem, suffix, link. Use "
+        "link only for one meaningless buffer consonant (Turkish y, n, s, or ş; label it 'link' in "
+        "English). Possessive and case vowels are suffixes. \n"
+        "Turkish parts examples:\n"
+        "okumadıysam: [[\"oku\",\"read\",\"stem\"],[\"ma\",\"not\",\"suffix\"],[\"dı\",\"past\",\"suffix\"],[\"y\",\"link\","
+        "\"link\"],[\"sa\",\"if\",\"suffix\"],[\"m\",\"I\",\"suffix\"]]. \n"
+        "Kitaplarını: [[\"Kitap\",\"book\",\"stem\"],[\"lar\",\"plural\",\"suffix\"],[\"ı\",\"their\",\"suffix\"],[\"n\","
+        "\"link\",\"link\"],[\"ı\",\"object\",\"suffix\"]].");
 }
 void WordBatch::reset(const QStringList &words) {
     *this = WordBatch();
@@ -83,9 +101,8 @@ QMap<QString, QVariantMap> WordBatch::entries() const {
             !entry.value("partOfSpeech").isString() || part.size() > 40)
             throw std::runtime_error("The word list contained an invalid entry. Try again.");
         QVariantMap card{{"meaning", meaning}, {"partOfSpeech", part}};
-        const auto parts = GlossParts::validated(word, entry.value("parts"));
-        if (!parts.isEmpty())
-            card.insert("parts", parts);
+        if (entry.contains("parts"))
+            card.insert("parts", GlossParts::validated(word, entry.value("parts")));
         result.insert(word, card);
         while (position < content.size() && content.at(position).isSpace()) ++position;
         if (position >= content.size() || content.at(position++) != ',') break;

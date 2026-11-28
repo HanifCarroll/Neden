@@ -542,7 +542,8 @@ private slots:
                         if (truncate && index > 0) break;
                         QJsonObject entry{{"word", words[index]},
                                           {"partOfSpeech", "verb"},
-                                          {"meaning", "meaning of " + words[index].toString()}};
+                                          {"meaning", "meaning of " + words[index].toString()},
+                                          {"parts", QJsonArray{}}};
                         if (words[index] == "dalmışım") {
                             entry.insert("parts", QJsonArray{QJsonArray{"dal", "be absorbed", "stem"},
                                                              QJsonArray{"mış", "past", "suffix"},
@@ -627,6 +628,74 @@ private slots:
         const auto retryContext = QJsonDocument::fromJson(submitted.last().value("messages").toArray().last().toObject().value("content").toString().toUtf8()).object();
         QCOMPARE(retryContext.value("words").toArray(), QJsonArray{"two"});
         lookup.cancel();
+    }
+
+    void wordLookupRepairsMissingParts_data() {
+        QTest::addColumn<QJsonValue>("batchParts");
+        QTest::addColumn<bool>("clickedFirst");
+        QTest::addColumn<bool>("retryHasParts");
+        const QJsonValue missing(QJsonValue::Undefined);
+        QTest::newRow("empty") << QJsonValue(QJsonArray{}) << false << false;
+        QTest::newRow("invalid")
+            << QJsonValue(QJsonArray{QJsonArray{"gazete", "newspaper", "stem"},
+                                    QJsonArray{"der", "is", "suffix"}})
+            << false << false;
+        QTest::newRow("missing from cache") << missing << false << true;
+        QTest::newRow("missing for first click") << missing << true << true;
+        QTest::newRow("missing again on retry") << missing << false << false;
+    }
+    void wordLookupRepairsMissingParts() {
+        QFETCH(QJsonValue, batchParts);
+        QFETCH(bool, clickedFirst);
+        QFETCH(bool, retryHasParts);
+        CatalogServer server;
+        const auto stream = [](const QJsonArray &entries) {
+            const auto text = QJsonDocument(QJsonObject{{"entries", entries}}).toJson(QJsonDocument::Compact);
+            const QJsonObject choice{{"delta", QJsonObject{{"content", QString::fromUtf8(text)}}},
+                                     {"finish_reason", "stop"}};
+            return "data: " + QJsonDocument(QJsonObject{{"choices", QJsonArray{choice}}})
+                                   .toJson(QJsonDocument::Compact) + "\n\ndata: [DONE]\n\n";
+        };
+        const QString word = "gazetedir";
+        QJsonObject target{{"word", word}, {"partOfSpeech", "noun"}, {"meaning", "batch gloss"}};
+        target.insert("parts", batchParts);
+        const QJsonObject other{{"word", "O"}, {"partOfSpeech", "pronoun"}, {"meaning", "it"},
+                                {"parts", QJsonArray{}}};
+        server.responses.append(stream(clickedFirst ? QJsonArray{target, other} : QJsonArray{other, target}));
+        target.insert("meaning", "it is a newspaper");
+        target.insert("parts", retryHasParts ? QJsonValue(QJsonArray{QJsonArray{"gazete", "newspaper", "stem"},
+                                                                    QJsonArray{"dir", "is", "suffix"}})
+                                             : QJsonValue(QJsonValue::Undefined));
+        server.responses.append(stream(QJsonArray{target}));
+
+        WordLookup lookup([](const QString &) { return QByteArray(); });
+        const QJsonObject context{{"clickedSubtitle", "O gazetedir burada."}};
+        const auto click = [&](const QString &selected) {
+            lookup.lookupContext(selected, context, server.origin(), "local-test", true);
+        };
+        if (!clickedFirst) {
+            click("O");
+            QTRY_COMPARE(lookup.state(), QString("complete"));
+            lookup.cancel(); // Keep prefetched cards and end the original request before the next click.
+            QCOMPARE(server.requests.size(), 1);
+        }
+        click(word);
+        QTRY_COMPARE(lookup.state(), QString("complete"));
+        QCOMPARE(lookup.meanings(), QStringList{batchParts.isUndefined() ? "it is a newspaper" : "batch gloss"});
+        QCOMPARE(lookup.parts().size(), retryHasParts ? 2 : 0);
+        const int expectedRequests = batchParts.isUndefined() ? 2 : 1;
+        QCOMPARE(server.requests.size(), expectedRequests);
+        if (expectedRequests == 2) {
+            const auto request = server.requests.last();
+            const auto body = QJsonDocument::fromJson(request.mid(request.indexOf("\r\n\r\n") + 4)).object();
+            const auto payload = QJsonDocument::fromJson(body.value("messages").toArray().last().toObject()
+                                                            .value("content").toString().toUtf8()).object();
+            QCOMPARE(payload.value("words").toArray(), QJsonArray{word});
+        }
+        lookup.cancel();
+        click(word);
+        QCOMPARE(lookup.state(), QString("complete"));
+        QCOMPARE(server.requests.size(), expectedRequests);
     }
 
     void deferredWordRequestsShowLoadingAndCancelCleanly() {

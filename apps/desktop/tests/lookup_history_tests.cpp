@@ -158,8 +158,10 @@ private slots:
     void studyGesturesLogAllKindsWithFrozenContextAndCachedWords() {
         QTemporaryDir directory;
         HistoryServer server;
-        const QJsonArray words{QJsonObject{{"word", "Bir"}, {"partOfSpeech", "determiner"}, {"meaning", "a"}},
-                               QJsonObject{{"word", "ışık"}, {"partOfSpeech", "noun"}, {"meaning", "light"}}};
+        const QJsonArray words{
+            QJsonObject{{"word", "Bir"}, {"partOfSpeech", "determiner"}, {"meaning", "a"}, {"parts", QJsonArray{}}},
+            QJsonObject{{"word", "ışık"}, {"partOfSpeech", "noun"}, {"meaning", "light"},
+                        {"parts", QJsonArray{QJsonArray{"ışık", "light", "stem"}, QJsonArray{"lar", "plural", "suffix"}}}}};
         const QJsonObject details{
             {"meaning", "light"}, {"lemma", "ışık"}, {"explanation", "A light."}, {"formNote", ""}};
         server.responses = {
@@ -241,6 +243,7 @@ private slots:
             const auto result = record.value("result").toObject();
             if (kind == "word") {
                 QCOMPARE(result.value("word"), record.value("selection"));
+                QVERIFY(!result.contains("parts")); // Neither empty nor invalid arrays belong in Tekrar.
                 QCOMPARE(result.value("meaning").toString(),
                          record.value("selection") == "Bir" ? QString("a") : QString("light"));
             } else if (kind == "followup") {

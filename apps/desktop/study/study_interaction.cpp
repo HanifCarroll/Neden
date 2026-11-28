@@ -20,6 +20,8 @@ void StudyInteraction::setServices(StudyServices *value) {
                     continue;
                 }
                 auto result = QJsonObject::fromVariantMap(card);
+                if (result.value("parts").toArray().isEmpty())
+                    result.remove("parts");
                 result.insert("word", word);
                 studyServices->history()->complete(*event, result);
                 event = pendingWords.erase(event);

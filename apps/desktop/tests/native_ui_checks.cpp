@@ -95,7 +95,8 @@ public:
                         auto entry = wordOverrides.value(word.toString()).toObject();
                         if (entry.isEmpty())
                             entry = {{"meaning", details.value("meaning")},
-                                     {"partOfSpeech", details.value("partOfSpeech")}};
+                                     {"partOfSpeech", details.value("partOfSpeech")},
+                                     {"parts", QJsonArray{}}};
                         entry.insert("word", word);
                         entries.append(entry);
                     }
@@ -334,9 +335,8 @@ private:
                                      .value("breakdown")
                                      .toArray()) {
             const auto entry = value.toObject();
-            auto card = QJsonObject{{"meaning", entry.value("text")}, {"partOfSpeech", ""}};
-            if (entry.contains("parts"))
-                card.insert("parts", entry.value("parts"));
+            auto card = QJsonObject{{"meaning", entry.value("text")}, {"partOfSpeech", ""},
+                                    {"parts", entry.value("parts").toArray()}};
             if (entry.value("word") == "okumadıysam")
                 card.insert("partOfSpeech", "verb");
             server.wordOverrides.insert(entry.value("word").toString(), card);

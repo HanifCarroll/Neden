@@ -77,21 +77,20 @@ describe("request boundary", () => {
     expect(aligned.messages[0].content).toContain("alignment");
     expect(aligned.max_tokens).toBe(2500);
   });
-  it("lists parts in the word-line entry schema and shows a suffixed entry", () => {
-    const word = "gazetedir";
+  it("requires parts on every word-line entry, including unsuffixed words", () => {
     const request = studyRequest.parse({
-      operation: "word", wordFormat: "line", word, words: [word],
-      context: { ...context, clickedSubtitle: word },
+      operation: "word", wordFormat: "line", word: "Bonjour", words: ["Bonjour", "ami"],
+      context: { ...context, clickedSubtitle: "Bonjour ami" },
     });
     const system = providerBody(request).messages[0].content;
-    expect(system).toMatch(/Each entry has word, partOfSpeech, and meaning[^.]+optional parts[^.]+triples/);
+    expect(system).toContain("Each object has word, partOfSpeech, and meaning, all plain strings, and parts");
     expect(system).toContain("Write the requested word first, then every other item in words once.");
-    expect(system).toContain("Each entry's meaning covers only that word's own form");
     expect(system).not.toContain("Gloss only this word");
-    expect(system).toContain(JSON.stringify({ entries: [{
-      word, partOfSpeech: "noun", meaning: "it is a newspaper",
-      parts: [["gazete", "newspaper", "stem"], ["dir", "is", "suffix"]],
-    }] }));
+    expect(system).toContain("Give every entry parts. For a word without suffixes, parts is [].");
+    expect(system).toContain(JSON.stringify({ entries: [
+      { word: "Bonjour", partOfSpeech: "interjection", meaning: "Hello", parts: [] },
+      { word: "ami", partOfSpeech: "noun", meaning: "friend", parts: [] },
+    ] }));
   });
   it("shows individual suffixes and buffer consonants in both hosted prompts", () => {
     const word = "okumadıysam";
