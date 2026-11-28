@@ -1,5 +1,6 @@
 #include "gloss_parts.h"
 #include <QJsonArray>
+#include <QJsonObject>
 
 namespace {
 bool apostrophe(QChar character) {
@@ -26,7 +27,11 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
     qsizetype offset = 0;
     bool hasSuffix = false;
     for (const auto &item : parts) {
-        const auto part = item.toArray();
+        auto part = item.toArray();
+        if (item.isObject()) {
+            const auto fields = item.toObject();
+            part = {fields.value("text"), fields.value("meaning"), fields.value("kind")};
+        }
         if (part.size() != 3)
             return {};
         auto text = part.at(0).toString().normalized(QString::NormalizationForm_C);

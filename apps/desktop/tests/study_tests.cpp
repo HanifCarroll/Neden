@@ -442,6 +442,21 @@ private slots:
             << QByteArray(
                    R"([["oku","read","stem"],["ma","not","suffix"],["dı","past","suffix"],["y","link","link"],["sa","if","suffix"],["m","I","suffix"]])")
             << QStringList{"OKU", "MA", "DI", "Y", "SA", "M"};
+        QTest::newRow("object parts with extra key")
+            << QString("gazetedir")
+            << QByteArray(R"([{"text":"gazete","kind":"stem","meaning":"newspaper","note":"ignore"},
+                              {"kind":"suffix","meaning":"is","text":"dir"}])")
+            << QStringList{"gazete", "dir"};
+        QTest::newRow("object part missing kind")
+            << QString("gazetedir")
+            << QByteArray(R"([{"text":"gazete","meaning":"newspaper","kind":"stem"},
+                              {"text":"dir","meaning":"is"}])")
+            << QStringList{};
+        QTest::newRow("object part with nonstring meaning")
+            << QString("gazetedir")
+            << QByteArray(R"([{"text":"gazete","meaning":"newspaper","kind":"stem"},
+                              {"text":"dir","meaning":42,"kind":"suffix"}])")
+            << QStringList{};
         QTest::newRow("dotted I and apostrophe")
             << QString("İstanbul'da")
             << QByteArray(R"([["istanbul’","Istanbul","stem"],["da","in","suffix"]])")

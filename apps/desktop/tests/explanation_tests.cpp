@@ -51,8 +51,8 @@ private slots:
 
     void breakdownKeepsSoftenedKWithItsSuffix() {
         const QString json = R"({"breakdown":[{"word":"söylediğinde","text":"when you said it",
-            "parts":[["söyle","say","stem"],["di","relative","suffix"],["ğ","link","link"],
-            ["in","your","suffix"],["de","when","suffix"]]}]})";
+            "parts":[["söyle","say","stem"],{"text":"di","meaning":"relative","kind":"suffix"},
+            {"text":"ğ","meaning":"link","kind":"link"},["in","your","suffix"],["de","when","suffix"]]}]})";
         const auto entries = ExplanationResponse::breakdownEntries(json);
         QCOMPARE(entries.size(), 1);
         const auto parts = entries.first().toMap().value("parts").toList();
