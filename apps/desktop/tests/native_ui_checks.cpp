@@ -51,6 +51,19 @@ public:
     QJsonObject sentContext;
     QString wordCardResponse = R"({"lemma":"dalmak","partOfSpeech":"verb","meaning":"I became absorbed","explanation":"Watching TV absorbed his attention.","formNote":"Dalmışım is an inflected form of dalmak.","otherSenses":[{"meaning":"to dive into water","example":"suya dalmak","translation":"to dive into the water","formNote":"Uses the infinitive dalmak."}],"otherUses":[]})";
     QString explanationResponse = "### Natural meaning\nI became absorbed.";
+    QJsonObject wordOverrides;
+    bool holdFirstWordBatch = false;
+    QPointer<QTcpSocket> heldWordBatch;
+    QByteArray wordBatchTail;
+
+    void finishWordBatch() {
+        if (!heldWordBatch)
+            return;
+        heldWordBatch->write(wordBatchTail);
+        heldWordBatch->disconnectFromHost();
+        heldWordBatch.clear();
+    }
+
     StudyResponseServer() {
         connect(this, &QTcpServer::newConnection, this, [this] {
             auto *socket = nextPendingConnection();
@@ -76,12 +89,41 @@ public:
                     sentContext = data;
                     const auto details = QJsonDocument::fromJson(wordCardResponse.toUtf8()).object();
                     QJsonArray entries;
-                    for (const auto word : data.value("words").toArray())
-                        entries.append(QJsonObject{{"word", word}, {"meaning", details.value("meaning")}, {"partOfSpeech", details.value("partOfSpeech")}});
-                    const auto content = QString::fromUtf8(QJsonDocument(QJsonObject{{"entries", entries}}).toJson(QJsonDocument::Compact));
-                    answer = "data: " + QJsonDocument(QJsonObject{{"choices", QJsonArray{QJsonObject{
-                        {"delta", QJsonObject{{"content", content}}}, {"finish_reason", "stop"}}}}}).toJson(QJsonDocument::Compact)
-                        + "\n\ndata: [DONE]\n\n";
+                    for (const auto word : data.value("words").toArray()) {
+                        auto entry = wordOverrides.value(word.toString()).toObject();
+                        if (entry.isEmpty())
+                            entry = {{"meaning", details.value("meaning")},
+                                     {"partOfSpeech", details.value("partOfSpeech")}};
+                        entry.insert("word", word);
+                        entries.append(entry);
+                    }
+                    const auto frame = [](const QByteArray &content, const QString &finish = {}) {
+                        return "data: " +
+                               QJsonDocument(
+                                   QJsonObject{
+                                       {"choices",
+                                        QJsonArray{QJsonObject{
+                                            {"delta", QJsonObject{{"content", QString::fromUtf8(content)}}},
+                                            {"finish_reason", finish}}}}})
+                                   .toJson(QJsonDocument::Compact) +
+                               "\n\n";
+                    };
+                    auto content =
+                        QJsonDocument(QJsonObject{{"entries", entries}}).toJson(QJsonDocument::Compact);
+                    if (holdFirstWordBatch && !entries.isEmpty()) {
+                        holdFirstWordBatch = false;
+                        const QByteArray first =
+                            "{\"entries\":[" +
+                            QJsonDocument(entries.first().toObject()).toJson(QJsonDocument::Compact);
+                        answer = frame(first);
+                        wordBatchTail = frame(content.mid(first.size()), "stop") + "data: [DONE]\n\n";
+                        heldWordBatch = socket;
+                        socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
+                                      QByteArray::number(answer.size() + wordBatchTail.size()) + "\r\n\r\n" +
+                                      answer);
+                        return;
+                    }
+                    answer = frame(content, "stop") + "data: [DONE]\n\n";
                 } else if (!request.value("stream").toBool()) {
                     ++wordRequests;
                     sentContext = QJsonDocument::fromJson(request.value("messages")
@@ -274,7 +316,169 @@ private:
         QTRY_COMPARE(sidebar->property("revealProgress").toDouble(), 1.0);
     }
 
+    static void setSuffixGlossFixture(StudyResponseServer &server) {
+        server.explanationResponse =
+            R"json({"translationHeading":"Translation","breakdownHeading":"Breakdown",
+            "translation":"If I didn\u0027t read it, then it\u0027s a new newspaper.","breakdown":[
+                {"word":"Ben","text":"I","note":"Stating the pronoun adds emphasis."},
+                {"word":"okumadıysam","text":"if I didn\u0027t read (it)","parts":[["oku","read","stem"],["ma","not","suffix"],["dı","past","suffix"],["y","link","link"],["sa","if","suffix"],["m","I","suffix"]]},
+                {"word":"o","text":"it, that"},{"word":"yeni","text":"new"},
+                {"word":"gazetedir","text":"it is a newspaper","parts":[["gazete","newspaper","stem"],["dir","is","suffix"]]}
+            ],"alignment":[{"text":"If","source":["okumadıysam"]},{"text":"newspaper","source":["gazetedir"]}]})json";
+        for (const auto &value : QJsonDocument::fromJson(server.explanationResponse.toUtf8())
+                                     .object()
+                                     .value("breakdown")
+                                     .toArray()) {
+            const auto entry = value.toObject();
+            auto card = QJsonObject{{"meaning", entry.value("text")}, {"partOfSpeech", ""}};
+            if (entry.contains("parts"))
+                card.insert("parts", entry.value("parts"));
+            if (entry.value("word") == "okumadıysam")
+                card.insert("partOfSpeech", "verb");
+            server.wordOverrides.insert(entry.value("word").toString(), card);
+        }
+    }
+
+    QList<QQuickItem *> shownGlossParts(QQuickItem *row) {
+        QList<QQuickItem *> parts;
+        for (auto *child : row->childItems())
+            if (child->objectName() == "glossPart" && child->isVisible())
+                parts.append(child);
+        return parts;
+    }
+
+    void saveGlossProof(QQuickItem *item, const QString &filename) {
+        const auto output = qEnvironmentVariable("NEDEN_GLOSS_PROOF");
+        if (output.isEmpty())
+            return;
+        QVERIFY(QDir().mkpath(output));
+        const auto image = window->grabWindow();
+        const auto ratio = image.devicePixelRatio();
+        const QRectF bounds(item->mapToScene(QPointF()) * ratio,
+                            QSizeF(item->width(), item->height()) * ratio);
+        QVERIFY(!image.isNull());
+        QVERIFY(image.copy(bounds.toAlignedRect()).save(QDir(output).filePath(filename)));
+    }
+
 private slots:
+    void sidebarShowsSuffixRowsAndKeepsAlignment() {
+        StudyResponseServer server;
+        setSuffixGlossFixture(server);
+        configureStudyResponses(server);
+        window->resize(1240, 820);
+        window->setProperty("showRecent", false);
+        session->setPaused(true);
+        session->replaceCues({{0, 7200000, "Ben okumadıysam o yeni gazetedir.", {}}});
+        session->explainCue();
+        QTRY_COMPARE(study->explanation()->state(), QString("complete"));
+        auto *sidebar = visualItem(window->contentItem(), "learningInspector");
+        QVERIFY(sidebar);
+        QTRY_COMPARE(sidebar->property("revealProgress").toDouble(), 1.0);
+        QTRY_VERIFY(visualItem(sidebar, "breakdownGloss-okumadıysam"));
+        auto *verb = visualItem(sidebar, "breakdownGloss-okumadıysam");
+        auto *noun = visualItem(sidebar, "breakdownGloss-gazetedir");
+        auto *pronoun = visualItem(sidebar, "breakdownGloss-Ben");
+        QVERIFY(noun && pronoun);
+        QTRY_COMPARE(shownGlossParts(verb).size(), 6);
+        QTRY_COMPARE(shownGlossParts(noun).size(), 2);
+        QVERIFY(!pronoun->isVisible());
+        QCOMPARE(visualItem(shownGlossParts(verb).at(3), "glossMeaning")->property("text").toString(),
+                 QString("link"));
+        QCOMPARE(visualItem(shownGlossParts(noun).first(), "glossForm")->property("text").toString(),
+                 QString("gazete"));
+        auto *answer = visualItem(sidebar, "explanationAnswerText");
+        QVERIFY(answer);
+        const auto translationHtml = answer->property("text").toString();
+        QVERIFY(translationHtml.contains("href=\"neden-breakdown:okumad%C4%B1ysam\""));
+        QVERIFY(!translationHtml.contains("didn't read (it)"));
+        QVERIFY(QMetaObject::invokeMethod(answer, "revealBreakdown",
+                                          Q_ARG(QString, "neden-breakdown:okumad%C4%B1ysam")));
+        QTRY_VERIFY(visualItem(window->contentItem(), "translationBreakdownText"));
+        auto *popup = visualItem(window->contentItem(), "translationBreakdownText");
+        QTRY_VERIFY(popup->isVisible());
+        QVERIFY(popup->property("text").toString().contains("if I didn't read (it)"));
+        QVERIFY(QMetaObject::invokeMethod(answer, "dismissBreakdown"));
+        saveGlossProof(sidebar, "sidebar.png");
+    }
+
+    void wordCardShowsSuffixRowsDuringStreamingAndFromCache() {
+        StudyResponseServer server;
+        setSuffixGlossFixture(server);
+        configureStudyResponses(server);
+        window->resize(1240, 820);
+        window->setProperty("showRecent", false);
+        session->setPaused(true);
+        const QString cue = "Ben okumadıysam o yeni gazetedir.";
+        session->replaceCues({{0, 7200000, cue, {}}});
+        auto *subtitle = visualItem(window->contentItem(), "primarySubtitleText");
+        QVERIFY(subtitle);
+        const auto verbOffset = cue.indexOf("okumadıysam") + 2;
+        QTRY_VERIFY(subtitle->isVisible() &&
+                    QRect(QPoint(), window->size()).contains(wordPoint(subtitle, verbOffset)));
+        server.holdFirstWordBatch = true;
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, wordPoint(subtitle, verbOffset));
+        QTRY_COMPARE(study->words()->state(), QString("complete"));
+        QVERIFY(server.heldWordBatch);
+        auto *card = visualItem(window->contentItem(), "wordMeaningCard");
+        QVERIFY(card && card->isVisible());
+        auto *row = visualItem(card, "wordGloss");
+        QVERIFY(row);
+        QTRY_COMPARE(shownGlossParts(row).size(), 6);
+        const auto parts = shownGlossParts(row);
+        QCOMPARE(parts.first()->y(), parts.last()->y());
+        auto *meaning = visualItem(card, "wordContextMeaning");
+        auto *details = visualItem(card, "wordDetailsButton");
+        QVERIFY(meaning && details);
+        QVERIFY(row->mapToItem(card, QPointF()).y() >=
+                meaning->mapToItem(card, QPointF()).y() + meaning->height());
+        QVERIFY(details->mapToItem(card, QPointF()).y() >=
+                row->mapToItem(card, QPointF()).y() + row->height());
+        saveGlossProof(card, "card.png");
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          wordPoint(subtitle, cue.indexOf("gazetedir") + 2));
+        QTRY_COMPARE(study->words()->state(), QString("loading"));
+        QVERIFY(!row->isVisible());
+        server.finishWordBatch();
+        QTRY_COMPARE(study->words()->state(), QString("complete"));
+        QTRY_COMPARE(shownGlossParts(row).size(), 2);
+        QCOMPARE(server.wordRequests, 1);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          wordPoint(subtitle, cue.indexOf("okumadıysam") + 2));
+        QTRY_COMPARE(shownGlossParts(row).size(), 6);
+        QCOMPARE(server.wordRequests, 1);
+        click("wordDetailsButton");
+        QTRY_COMPARE(study->words()->detailsState(), QString("complete"));
+        QTRY_COMPARE(shownGlossParts(row).size(), 6);
+        QCOMPARE(server.wordRequests, 2);
+
+        session->closeWordCard(false);
+        const QString longWord = "Avrupalılaştıramadıklarımızdanmışsınız";
+        server.wordOverrides.insert(longWord, QJsonDocument::fromJson(R"({"partOfSpeech":"verb",
+            "meaning":"you were reportedly among those we couldn\u0027t Europeanize",
+            "parts":[["Avrupa","Europe","stem"],["lı","from","suffix"],["laş","become","suffix"],["tır","make","suffix"],["a","can","suffix"],["ma","not","suffix"],["dık","participle","suffix"],["lar","plural","suffix"],["ımız","our","suffix"],["dan","among","suffix"],["mış","hearsay","suffix"],["sınız","you","suffix"]]})")
+                                                  .object());
+        session->replaceCues({{0, 7200000, longWord + ".", {}}});
+        session->lookupWordAt(longWord + ".", 2);
+        QTRY_COMPARE(study->words()->state(), QString("complete"));
+        QTRY_COMPARE(shownGlossParts(row).size(), 12);
+        QSet<qreal> linePositions;
+        for (auto *part : shownGlossParts(row)) {
+            QVERIFY(part->x() >= 0 && part->x() + part->width() <= row->width());
+            QVERIFY(part->y() >= 0 && part->y() + part->height() <= row->height());
+            linePositions.insert(part->y());
+        }
+        QCOMPARE(linePositions.size(), 2);
+        auto *headword = visualItem(card, "wordHeadword");
+        auto *close = visualItem(card, "closeWordCardButton");
+        QVERIFY(headword && close);
+        QVERIFY(headword->property("lineCount").toInt() > 1);
+        QVERIFY(headword->mapToItem(card, QPointF(headword->width(), 0)).x() <=
+                close->mapToItem(card, QPointF()).x());
+        QVERIFY(details->mapToItem(card, QPointF()).y() >=
+                row->mapToItem(card, QPointF()).y() + row->height());
+        saveGlossProof(card, "card-long.png");
+    }
+
     void captureWebsiteScreenshots() {
         if (!qEnvironmentVariableIsSet("NEDEN_CAPTURE_WEBSITE"))
             QSKIP("Opt-in website capture uses original sample media and deterministic study responses.");
@@ -340,14 +544,15 @@ private slots:
     }
 
     void init() {
-        const QStringList headlessChecks{
-            "openingMediaShowsTranscriptOnlyWithoutPrimarySubtitles",
-            "openingWaitsForMpvPrimarySubtitleSelection",
-            "switchingVideosKeepsTheInspectorClosedForAnMpvSelectedTrack",
-            "pausingAndResumingPreservesTheInspector",
-            "seekShortcutsSurviveSubtitleAndMouseControlFocus",
-            "subtitleCatalogUiOffersSourcesAndValidatedLanguages",
-            "subtitleToolsRequireExplicitApply",
+        const QStringList headlessChecks{"openingMediaShowsTranscriptOnlyWithoutPrimarySubtitles",
+                                         "openingWaitsForMpvPrimarySubtitleSelection",
+                                         "switchingVideosKeepsTheInspectorClosedForAnMpvSelectedTrack",
+                                         "pausingAndResumingPreservesTheInspector",
+                                         "seekShortcutsSurviveSubtitleAndMouseControlFocus",
+                                         "subtitleCatalogUiOffersSourcesAndValidatedLanguages",
+                                         "subtitleToolsRequireExplicitApply",
+                                         "sidebarShowsSuffixRowsAndKeepsAlignment",
+                                         "wordCardShowsSuffixRowsDuringStreamingAndFromCache",
                                          "helpDialogsKeepShortcutsIsolated",
                                          "wordCardSeparatesSensesFormsAndUses",
                                          "menusOpenOwnedDialogsAndBlockShortcuts",

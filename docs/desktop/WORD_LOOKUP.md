@@ -3,8 +3,10 @@
 A word click requests compact cards for the current subtitle, with the clicked
 word first. The desktop publishes complete entries while the JSON stream is still
 arriving. Clicking another word in that cue shares the request or reads the cache.
-Each card initially shows the word, its part of speech and its own meaning.
-Details fetches morphology, expression context and distinct senses on demand.
+Each card initially shows the word, its part of speech, its own meaning, and a
+stem/suffix gloss row when the response contains validated parts. A completed
+stream entry is enough to show the row; it also survives cache hits and Details.
+Details fetches morphology, expression context, and distinct senses on demand.
 
 The memory-only cache holds 64 cue contexts. Keys include the clicked track, cue
 identity, surrounding dialogue, source/explanation languages and provider settings.
@@ -28,7 +30,12 @@ their own contribution, as in Spanish *no sabía*.
 Initial explanations send the highlighted `selection` separately from a `context`
 object. Their translation and breakdown cover that selection; the whole cue and
 nearby subtitles supply interpretation evidence. “Explain line” still explicitly
-selects the full cue. Follow-ups retain their frozen context and normal Markdown.
+selects the full cue. Breakdown entries show the exact suffixes, each with a
+short label in the explanation language. An optional note adds context, not a
+second explanation of the suffixes. Both surfaces omit invalid or absent parts
+without dropping the entry. Flashcards and line lookup history retain Markdown
+with the parts written inline. Follow-ups retain their frozen context and normal
+Markdown.
 
 ## Validation — 2026-10-29
 

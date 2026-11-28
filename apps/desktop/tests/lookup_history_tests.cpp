@@ -115,10 +115,15 @@ private slots:
     void structuredLineResultsContainTranslationAndMarkdownBreakdown() {
         QTemporaryDir directory;
         HistoryServer server;
+        const QJsonObject entry{{"word", "gazetedir"},
+                                {"text", "it is a newspaper"},
+                                {"parts", QJsonArray{QJsonArray{"gazete", "newspaper", "stem"},
+                                                     QJsonArray{"dir", "is", "suffix"}}}};
         const QJsonObject response{
-            {"translation", "A light."},
-            {"breakdown", QJsonArray{QJsonObject{{"word", "ışık"}, {"text", "light; a noun"}}}},
-            {"alignment", QJsonArray{QJsonObject{{"text", "A light."}, {"source", QJsonArray{"ışık"}}}}}};
+            {"translation", "It is a newspaper."},
+            {"breakdown", QJsonArray{entry}},
+            {"alignment",
+             QJsonArray{QJsonObject{{"text", "newspaper"}, {"source", QJsonArray{"gazetedir"}}}}}};
         server.responses = {
             HistoryServer::stream(QString::fromUtf8(QJsonDocument(response).toJson(QJsonDocument::Compact)))};
         StudyServices study(directory.path(), [](const QString &) { return QByteArray(); });
@@ -127,11 +132,11 @@ private slots:
             study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}}));
         HistoryPlayback playback;
         SubtitleTimeline timeline;
-        timeline.replacePrimary({{0, 4000, "Bir ışık", {}}});
+        timeline.replacePrimary({{0, 4000, "O yeni gazetedir.", {}}});
         StudyInteraction interaction(playback, timeline);
         interaction.setServices(&study);
         interaction.setMedia(directory.filePath("fixture.webm"));
-        interaction.select("ışık");
+        interaction.select("gazetedir");
         interaction.commitSelection();
         QTRY_COMPARE(study.explanation()->state(), QString("complete"));
         study.history()->flush();
@@ -142,11 +147,12 @@ private slots:
         QVERIFY(file.atEnd());
         QCOMPARE(event.value("id"), gesture.value("id"));
         QCOMPARE(event.value("kind").toString(), QString("line"));
-        QCOMPARE(event.value("selection").toString(), QString("ışık"));
+        QCOMPARE(event.value("selection").toString(), QString("gazetedir"));
         const auto result = event.value("result").toObject();
-        QCOMPARE(result.value("translation").toString(), QString("A light."));
-        QVERIFY(result.value("breakdown").toString().contains("**ışık**"));
-        QVERIFY(!result.value("breakdown").toString().contains("A light."));
+        QCOMPARE(result.value("translation").toString(), QString("It is a newspaper."));
+        QVERIFY(result.value("breakdown").toString().contains("**gazetedir**"));
+        QVERIFY(result.value("breakdown").toString().contains("gazete (newspaper); dir (is)"));
+        QVERIFY(!result.value("breakdown").toString().contains("It is a newspaper."));
         QVERIFY(!study.explanation()->context().contains("historyCueText"));
     }
     void studyGesturesLogAllKindsWithFrozenContextAndCachedWords() {

@@ -256,6 +256,7 @@ void WordLookup::clearCard() {
     definitions.clear();
     baseWord.clear();
     grammaticalCategory.clear();
+    glossParts.clear();
     usageNote.clear();
     wordFormNote.clear();
     alternativeSenses.clear();
@@ -269,6 +270,7 @@ void WordLookup::showSelectedCard() {
         definitions = {answer.value("meaning").toString()};
         baseWord = answer.value("lemma").toString();
         grammaticalCategory = answer.value("partOfSpeech").toString();
+        glossParts = answer.value("parts").toList();
         usageNote = answer.value("explanation").toString();
         wordFormNote = answer.value("formNote").toString();
         alternativeSenses = answer.value("otherSenses").toList();
@@ -382,9 +384,12 @@ void WordLookup::observe(QNetworkReply *networkReply) {
             const auto answer = parseContextMeaning(networkReply->readAll());
             if (auto *line = cache.object(cacheKey)) {
                 // Details enrich the original card without changing its quick gloss.
+                const auto quickCard = line->cards.value(selectedWord);
                 auto enriched = answer;
-                enriched.insert("meaning", line->cards.value(selectedWord).value("meaning"));
-                enriched.insert("partOfSpeech", line->cards.value(selectedWord).value("partOfSpeech"));
+                enriched.insert("meaning", quickCard.value("meaning"));
+                enriched.insert("partOfSpeech", quickCard.value("partOfSpeech"));
+                if (quickCard.contains("parts"))
+                    enriched.insert("parts", quickCard.value("parts"));
                 line->cards.insert(selectedWord, enriched);
                 line->detailedWords.insert(selectedWord);
             }

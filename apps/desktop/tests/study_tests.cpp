@@ -433,6 +433,80 @@ private slots:
         QVERIFY_THROWS_EXCEPTION(std::runtime_error, batch.append(QByteArray(256001, 'x')));
     }
 
+    void wordBatchValidatesOptionalSuffixParts_data() {
+        QTest::addColumn<QString>("word");
+        QTest::addColumn<QByteArray>("parts");
+        QTest::addColumn<QStringList>("forms");
+        QTest::newRow("Turkish case and linking letter")
+            << QString("OKUMADIYSAM")
+            << QByteArray(
+                   R"([["oku","read","stem"],["ma","not","suffix"],["dı","past","suffix"],["y","link","link"],["sa","if","suffix"],["m","I","suffix"]])")
+            << QStringList{"OKU", "MA", "DI", "Y", "SA", "M"};
+        QTest::newRow("dotted I and apostrophe")
+            << QString("İstanbul'da")
+            << QByteArray(R"([["istanbul’","Istanbul","stem"],["da","in","suffix"]])")
+            << QStringList{"İstanbul", "da"};
+        QTest::newRow("apostrophe omitted")
+            << QString("İstanbul'da")
+            << QByteArray(R"([["İstanbul","Istanbul","stem"],["da","in","suffix"]])")
+            << QStringList{"İstanbul", "da"};
+        QTest::newRow("wrong Turkish vowel")
+            << QString("okumadı") << QByteArray(R"([["okuma","not read","stem"],["di","past","suffix"]])")
+            << QStringList{};
+        QTest::newRow("Unicode composition")
+            << QString("cafés") << QByteArray(R"([["cafe\u0301","café","stem"],["s","plural","suffix"]])")
+            << QStringList{"café", "s"};
+        QTest::newRow("ordinary Unicode case")
+            << QString("IDEAS") << QByteArray(R"([["idea","idea","stem"],["s","plural","suffix"]])")
+            << QStringList{"IDEA", "S"};
+        QTest::newRow("legacy") << QString("Ben") << QByteArray{} << QStringList{};
+        QTest::newRow("no suffix") << QString("Ben") << QByteArray(R"([["Ben","I","stem"]])")
+                                   << QStringList{};
+        QTest::newRow("empty part") << QString("Ben")
+                                    << QByteArray(R"([["Ben","I","stem"],["","past","suffix"]])")
+                                    << QStringList{};
+        QTest::newRow("vowel harmony variants")
+            << QString("gazetedir")
+            << QByteArray(R"([["gazete","newspaper","stem"],["dir/dır","is","suffix"]])") << QStringList{};
+        QTest::newRow("label too long") << QString("gazetedir")
+                                        << QByteArray(R"([["gazete","newspaper","stem"],["dir",")" +
+                                                      QByteArray(80, 'x') + R"(","suffix"]])")
+                                        << QStringList{};
+        QTest::newRow("too many parts")
+            << QString(13, 'a')
+            << QByteArray("[[\"a\",\"first\",\"stem\"]" +
+                          QByteArray(",[\"a\",\"more\",\"suffix\"]").repeated(12) + "]")
+            << QStringList{};
+    }
+    void wordBatchValidatesOptionalSuffixParts() {
+        QFETCH(QString, word);
+        QFETCH(QByteArray, parts);
+        QFETCH(QStringList, forms);
+        QJsonObject entry{{"word", word}, {"partOfSpeech", "test"}, {"meaning", "keeps its gloss"}};
+        if (!parts.isEmpty())
+            entry.insert("parts", QJsonDocument::fromJson(parts).array());
+        const auto object = QJsonDocument(entry).toJson(QJsonDocument::Compact);
+        const auto frame = [](const QByteArray &content) {
+            const QJsonObject choice{{"delta", QJsonObject{{"content", QString::fromUtf8(content)}}}};
+            return "data: " +
+                   QJsonDocument(QJsonObject{{"choices", QJsonArray{choice}}})
+                       .toJson(QJsonDocument::Compact) +
+                   "\n\n";
+        };
+        WordBatch batch;
+        batch.reset({word});
+        batch.append(frame("{\"entries\":[" + object.chopped(1)));
+        QVERIFY(batch.entries().isEmpty());
+        batch.append(frame("}"));
+        QVERIFY(!batch.complete());
+        const auto card = batch.entries().value(word);
+        QCOMPARE(card.value("meaning").toString(), QString("keeps its gloss"));
+        QStringList shown;
+        for (const auto &part : card.value("parts").toList())
+            shown.append(part.toMap().value("text").toString());
+        QCOMPARE(shown, forms);
+    }
+
     void wordLookupsShareStreamingLineCacheAndFetchDetailsOnDemand() {
         QTemporaryDir directory;
         QTcpServer server;
@@ -466,7 +540,15 @@ private slots:
                     const auto words = data.value("words").toArray();
                     for (int index = 0; index < words.size(); ++index) {
                         if (truncate && index > 0) break;
-                        const auto card = QJsonDocument(QJsonObject{{"word", words[index]}, {"partOfSpeech", "verb"}, {"meaning", "meaning of " + words[index].toString()}}).toJson(QJsonDocument::Compact);
+                        QJsonObject entry{{"word", words[index]},
+                                          {"partOfSpeech", "verb"},
+                                          {"meaning", "meaning of " + words[index].toString()}};
+                        if (words[index] == "dalmışım") {
+                            entry.insert("parts", QJsonArray{QJsonArray{"dal", "be absorbed", "stem"},
+                                                             QJsonArray{"mış", "past", "suffix"},
+                                                             QJsonArray{"ım", "I", "suffix"}});
+                        }
+                        const auto card = QJsonDocument(entry).toJson(QJsonDocument::Compact);
                         if (index == 0) first = frame("{\"entries\":[" + card);
                         else rest += frame("," + card);
                     }
@@ -480,12 +562,19 @@ private slots:
             });
         });
         WordLookup lookup([](const QString &) { return QByteArray(); });
+        QSignalSpy cards(&lookup, &WordLookup::cardReady);
+        const auto expectParts = [&] {
+            QVERIFY(!cards.isEmpty());
+            QCOMPARE(cards.last().first().toString(), QString("dalmışım"));
+            QCOMPARE(cards.last().at(1).toMap().value("parts").toList().size(), 3);
+        };
         const auto endpoint = QString("http://127.0.0.1:%1").arg(server.serverPort());
         QJsonObject context{{"clickedSubtitle", "Ben dalmışım."}, {"sourceCue", "Ben dalmışım."}, {"learningLanguage", "tr"}, {"explanationLanguage", "en"}};
         lookup.lookupContext("dalmışım", context, endpoint, "local-test", true);
         QTRY_COMPARE(lookup.state(), QString("complete"));
         QCOMPARE(requests, 1);
         QVERIFY(submitted.first().value("stream").toBool());
+        expectParts();
         QCOMPARE(lookup.detailsState(), QString("idle"));
         QCOMPARE(lookup.formNote(), QString());
         // The second word hasn't arrived; switching must keep the first request alive.
@@ -498,8 +587,10 @@ private slots:
         lookup.lookupContext("dalmışım", context, endpoint, "local-test", true);
         QCOMPARE(lookup.state(), QString("complete"));
         QCOMPARE(requests, 1);
+        expectParts();
         lookup.loadDetails();
         QTRY_COMPARE(lookup.detailsState(), QString("complete"));
+        expectParts();
         QCOMPARE(requests, 2);
         QVERIFY(!submitted.last().value("stream").toBool());
         QCOMPARE(lookup.formNote(), QString("Past tense."));

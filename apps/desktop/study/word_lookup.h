@@ -24,6 +24,7 @@ class WordLookup : public QObject {
     Q_PROPERTY(QStringList meanings READ meanings NOTIFY changed)
     Q_PROPERTY(QString lemma READ lemma NOTIFY changed)
     Q_PROPERTY(QString partOfSpeech READ partOfSpeech NOTIFY changed)
+    Q_PROPERTY(QVariantList parts READ parts NOTIFY changed)
     Q_PROPERTY(QString contextNote READ contextNote NOTIFY changed)
     Q_PROPERTY(QString formNote READ formNote NOTIFY changed)
     Q_PROPERTY(QVariantList otherSenses READ otherSenses NOTIFY changed)
@@ -37,6 +38,7 @@ public:
     QStringList meanings() const { return definitions; }
     QString lemma() const { return baseWord; }
     QString partOfSpeech() const { return grammaticalCategory; }
+    QVariantList parts() const { return glossParts; }
     QString contextNote() const { return usageNote; }
     QString formNote() const { return wordFormNote; }
     QVariantList otherSenses() const { return alternativeSenses; }
@@ -90,6 +92,7 @@ private:
     QStringList definitions;
     QString baseWord;
     QString grammaticalCategory;
+    QVariantList glossParts;
     QString usageNote;
     QString wordFormNote;
     QVariantList alternativeSenses;

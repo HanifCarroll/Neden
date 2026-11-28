@@ -1,4 +1,5 @@
 #include "explanation_response.h"
+#include "gloss_parts.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -88,7 +89,45 @@ QString escapedMarkdown(const QString &text) {
     }
     return escaped;
 }
+
+struct BreakdownEntry {
+    QString word, text, note;
+    QVariantList parts;
+};
+
+QList<BreakdownEntry> readBreakdown(const QJsonObject &fields) {
+    QList<BreakdownEntry> entries;
+    for (const auto &value : fields.value("breakdown").toArray()) {
+        const auto entry = value.toObject();
+        const auto word = entry.value("word").toString();
+        const auto text = entry.value("text").toString();
+        bool containsWord = false;
+        for (const auto character : word.toUcs4())
+            containsWord = containsWord || QChar::isLetterOrNumber(character);
+        if (!containsWord || text.isEmpty())
+            continue;
+        const auto note = entry.value("note").toString().simplified();
+        entries.append({word, text, note.size() <= 240 ? note : QString(),
+                        GlossParts::validated(word, entry.value("parts"))});
+    }
+    return entries;
+}
 } // namespace
+
+QVariantList breakdownEntries(const QString &response) {
+    const auto text = response.trimmed();
+    if (!text.startsWith('{'))
+        return {};
+    QVariantList entries;
+    bool needsRows = false;
+    for (const auto &entry : readBreakdown(availableFields(text.left(65536)))) {
+        needsRows |= !entry.parts.isEmpty() || !entry.note.isEmpty();
+        const auto heading = "<b>" + entry.word.toHtmlEscaped() + "</b> — " + entry.text.toHtmlEscaped();
+        entries.append(QVariantMap{
+            {"word", entry.word}, {"heading", heading}, {"note", entry.note}, {"parts", entry.parts}});
+    }
+    return needsRows ? entries : QVariantList();
+}
 
 QString markdown(const QString &response, bool includeReferences) {
     const auto text = response.trimmed();
@@ -123,14 +162,20 @@ QString markdown(const QString &response, bool includeReferences) {
     }
     if (!breakdown.isEmpty()) {
         result += "### " + escapedMarkdown(fields.value("breakdownHeading").toString("Breakdown")) + "\n\n";
-        for (const auto &value : breakdown) {
-            const auto entry = value.toObject();
-            const auto word = entry.value("word").toString();
-            bool containsWord = false;
-            for (const auto character : word.toUcs4()) containsWord = containsWord || QChar::isLetterOrNumber(character);
-            if (!containsWord || entry.value("text").toString().isEmpty()) continue;
-            result += "- **" + escapedMarkdown(word) + "** — " +
-                escapedMarkdown(entry.value("text").toString()) + "\n";
+        for (const auto &entry : readBreakdown(fields)) {
+            result += "- **" + escapedMarkdown(entry.word) + "** — " + escapedMarkdown(entry.text);
+            if (!includeReferences && !entry.parts.isEmpty()) {
+                QStringList glosses;
+                for (const auto &part : entry.parts) {
+                    const auto gloss = part.toMap();
+                    glosses.append(gloss.value("text").toString() + " (" + gloss.value("meaning").toString() +
+                                   ")");
+                }
+                result += " — " + escapedMarkdown(glosses.join("; "));
+            }
+            if (!entry.note.isEmpty())
+                result += " — " + escapedMarkdown(entry.note);
+            result += '\n';
         }
     }
     return result;

@@ -84,7 +84,12 @@ QString ExplanationFormat::breakdown(const QString &markdown, const QString &lin
     return {};
 }
 
-QString ExplanationFormat::render(const QString &markdown, const QColor &linkColor) {
+QVariantList ExplanationFormat::breakdownEntries(const QString &markdown) {
+    return ExplanationResponse::breakdownEntries(markdown);
+}
+
+QString ExplanationFormat::render(const QString &markdown, const QColor &linkColor,
+                                  bool omitBreakdownEntries) {
 
     // 1. Parse Markdown without HTML or access to local or remote resources.
     OfflineDocument document;
@@ -131,7 +136,20 @@ QString ExplanationFormat::render(const QString &markdown, const QColor &linkCol
         }
     }
 
-    // 3. Give streamed explanations consistent paragraph rhythm and compact headings.
+    // 3. Keep the heading and links when QML renders the breakdown entries itself.
+    if (omitBreakdownEntries) {
+        for (auto block = document.begin(); block.isValid(); block = block.next()) {
+            if (!block.textList())
+                continue;
+            QTextCursor tail(block);
+            tail.movePosition(QTextCursor::PreviousCharacter);
+            tail.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+            tail.removeSelectedText();
+            break;
+        }
+    }
+
+    // 4. Give streamed explanations consistent paragraph rhythm and compact headings.
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         QTextCursor cursor(block);
         auto format = block.blockFormat();
