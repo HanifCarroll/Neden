@@ -107,11 +107,21 @@ describe("request boundary", () => {
     ]) {
       const system = providerBody(studyRequest.parse(request)).messages[0].content;
       expect(system).toContain("Never merge suffixes");
+      expect(system).toContain("Never list suffix variants in a meaning.");
       expect(system).toContain("spell the word exactly, letter for letter");
       for (const [example, parts] of Object.entries(splits)) {
         expect(system).toContain(`${example}: ${JSON.stringify(parts)}`);
       }
     }
+  });
+  it("asks aligned explanations for dictionary forms not shown in parts", () => {
+    const request = studyRequest.parse({
+      operation: "explain", explanationFormat: "aligned",
+      context: { ...context, selection: "fui", sourceCue: "fui" },
+    });
+    const system = providerBody(request).messages[0].content;
+    expect(system).toContain("Name a differing dictionary form after the meaning unless parts show it");
+    expect(system).toContain("fui → ir or ser");
   });
   it("keeps a highlighted fragment separate from the full subtitle for aligned explanations", () => {
     const selection = "manyak mısın be adam dedi";

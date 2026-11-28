@@ -63,14 +63,22 @@ private:
     struct CachedLine {
         QMap<QString, QVariantMap> cards;
         QSet<QString> detailedWords;
+        bool batchFinished = false;
         bool hasCard(const QString &word) const { return cards.value(word).contains("parts"); }
         bool needsParts(const QString &word) const { return cards.contains(word) && !hasCard(word); }
+        bool needsRepair(const QString &word) const {
+            return !hasCard(word) && (batchFinished || cards.contains(word));
+        }
+        void settleMeaning(const QString &word) {
+            if (needsParts(word)) cards[word].insert("parts", QVariantList{});
+        }
     };
     QString contextCacheKey(const QJsonObject &context, const QString &endpoint,
                             const QString &model, bool noKeyRequired) const;
     void observe(QNetworkReply *reply);
     void consumeBatch(bool singleWord);
     void showSelectedCard();
+    void finishSelection();
     void abortDetails();
     void abortBatch();
     void clearCard();
@@ -82,7 +90,7 @@ private:
     QTimer requestStartTimer{this};
     QPointer<QNetworkReply> batchReply;
     WordBatch batch;
-    QString batchError;
+    QString batchError, batchWord;
 
     QMetaObject::Connection accountConnection;
     bool accountConnected = false;

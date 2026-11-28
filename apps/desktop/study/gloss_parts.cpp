@@ -1,6 +1,7 @@
 #include "gloss_parts.h"
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QRegularExpression>
 
 namespace {
 bool apostrophe(QChar character) {
@@ -13,6 +14,26 @@ QString fold(QString text, bool turkic) {
         text.replace(u'İ', u'i');
     }
     return text.toCaseFolded();
+}
+
+bool listsSuffixVariants(const QString &meaning, QString spelling, bool suffix) {
+    if (!meaning.contains(u'/')) return false;
+    static const QRegularExpression list(
+        R"(\(?\p{Pd}?\p{L}[\p{L}\p{M}]*\)?(?:\s*/\s*\(?\p{Pd}?\p{L}[\p{L}\p{M}]*\)?)+)");
+    if (apostrophe(spelling.front())) spelling.remove(0, 1);
+    if (!spelling.isEmpty() && apostrophe(spelling.back())) spelling.chop(1);
+    const bool turkic = spelling.contains(u'ı') || spelling.contains(u'İ');
+    auto matches = list.globalMatch(meaning);
+    while (matches.hasNext()) {
+        for (auto form : matches.next().captured().split(u'/')) {
+            form = form.trimmed().remove(u'(').remove(u')').normalized(QString::NormalizationForm_C);
+            // shortcut: bare lists without the displayed suffix are ambiguous; use language-aware parsing if needed.
+            if (form.front().category() == QChar::Punctuation_Dash ||
+                (suffix && fold(form, turkic) == fold(spelling, turkic)))
+                return true;
+        }
+    }
+    return false;
 }
 } // namespace
 
@@ -34,7 +55,7 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
         }
         if (part.size() != 3)
             return {};
-        auto text = part.at(0).toString().normalized(QString::NormalizationForm_C);
+        const auto text = part.at(0).toString().normalized(QString::NormalizationForm_C);
         const auto rawMeaning = part.at(1).toString();
         const auto meaning = rawMeaning.simplified();
         const auto kind = part.at(2).toString();
@@ -50,23 +71,8 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
                 return {};
         }
 
-        // A word can contain a separator without the separator being a morpheme.
-        const bool afterApostrophe =
-            offset > 0 && offset < spelling.size() && apostrophe(spelling.at(offset));
-        if (afterApostrophe)
-            ++offset;
-        if (apostrophe(text.front())) {
-            if (!afterApostrophe)
-                return {};
-            text.remove(0, 1);
-        }
-        if (!text.isEmpty() && apostrophe(text.back())) {
-            text.chop(1);
-            const auto next = offset + text.size();
-            if (next >= spelling.size() - 1 || !apostrophe(spelling.at(next)))
-                return {};
-        }
-        if (text.isEmpty() || offset + text.size() > spelling.size() ||
+        if (listsSuffixVariants(meaning, text, kind == "suffix") ||
+            (text.size() == 1 && apostrophe(text.front())) || offset + text.size() > spelling.size() ||
             (kind == "link" && (text.toUcs4().size() != 1 || !QChar::isLetter(text.toUcs4().first()))))
             return {};
         const auto form = spelling.mid(offset, text.size());

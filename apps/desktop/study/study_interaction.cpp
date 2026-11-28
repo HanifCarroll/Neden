@@ -181,8 +181,10 @@ void StudyInteraction::lookupWordAt(const QString &text, int offset, bool second
             right.selection.clear();
             return left.mediaPath == right.mediaPath && left.json() == right.json();
         };
-        if (!wordTarget || !sameCue(*wordTarget, target))
+        if (!wordTarget || !sameCue(*wordTarget, target)) {
+            if (wordTarget) studyServices->words()->cancel();
             pendingWords.clear();
+        }
         pendingDetails = {};
         wordTarget = target;
         const auto event = studyServices->history()->begin("word", target, offset);
@@ -205,10 +207,10 @@ void StudyInteraction::closeWordCard(bool resume) {
     wordCardOpen = false;
     resumeAfterWordCard = false;
     wordTarget.reset();
-    pendingWords.clear();
-    pendingDetails = {};
     if (studyServices)
         studyServices->words()->cancel();
+    pendingWords.clear();
+    pendingDetails = {};
     if (play)
         playback.setPaused(false);
 }

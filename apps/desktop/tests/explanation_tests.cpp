@@ -49,6 +49,21 @@ private slots:
             ExplanationFormat::breakdown(json, "neden-breakdown:gazetedir").contains("it is a newspaper"));
     }
 
+    void structuredBreakdownRowsDoNotRemoveDashTranslation() {
+        const QString json = R"({"translation":"- Did you read it? - No.","breakdown":[
+            {"word":"okudun","text":"you read it","parts":[["oku","read","stem"],["du","past","suffix"],["n","you","suffix"]]}
+        ],"alignment":[{"text":"read","source":["okudun"]}]})";
+        QVERIFY(!ExplanationFormat::breakdownEntries(json).isEmpty());
+        const auto html = ExplanationFormat::render(json, Qt::blue, true);
+        QTextDocument document;
+        document.setHtml(html);
+        const auto visible = document.toPlainText();
+        QVERIFY(visible.contains("Did you read it? - No."));
+        QVERIFY(visible.contains("Breakdown"));
+        QVERIFY(!visible.contains("okudun"));
+        QVERIFY(html.contains("href=\"neden-breakdown:okudun\""));
+    }
+
     void breakdownKeepsSoftenedKWithItsSuffix() {
         const QString json = R"({"breakdown":[{"word":"söylediğinde","text":"when you said it",
             "parts":[["söyle","say","stem"],{"text":"di","meaning":"relative","kind":"suffix"},

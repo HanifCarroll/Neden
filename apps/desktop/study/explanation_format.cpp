@@ -138,13 +138,21 @@ QString ExplanationFormat::render(const QString &markdown, const QColor &linkCol
 
     // 3. Keep the heading and links when QML renders the breakdown entries itself.
     if (omitBreakdownEntries) {
+        // A streamed JSON answer can have a breakdown before its translation is available.
+        const int breakdownSection = breakdownIndex.translationEnd < 0 && markdown.trimmed().startsWith('{') ? 1 : 2;
+        int section = 0;
         for (auto block = document.begin(); block.isValid(); block = block.next()) {
-            if (!block.textList())
-                continue;
-            QTextCursor tail(block);
-            tail.movePosition(QTextCursor::PreviousCharacter);
-            tail.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
-            tail.removeSelectedText();
+            if (block.blockFormat().headingLevel()) ++section;
+            if (section > breakdownSection) break;
+            if (section != breakdownSection || !block.textList()) continue;
+
+            auto end = block.next();
+            while (end.isValid() && end.textList()) end = end.next();
+            QTextCursor entries(block);
+            entries.movePosition(QTextCursor::PreviousCharacter);
+            entries.setPosition(end.isValid() ? end.position() - 1 : document.characterCount() - 1,
+                                QTextCursor::KeepAnchor);
+            entries.removeSelectedText();
             break;
         }
     }

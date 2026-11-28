@@ -16,7 +16,8 @@ const QString explanationInstructions = QStringLiteral(
     "breakdown is an array of {word, text, optional parts, optional note}, one entry per spoken word in "
     "source order, including pronouns, particles, conjunctions, and spoken names. Ignore bracketed speaker "
     "labels. Segment scripts without spaces into lexical words. Copy the exact source spelling in word; "
-    "text gives only its short contextual meaning. Explain suffixes only in parts. Use note for one short "
+    "text gives its short contextual meaning. Name a differing dictionary form after the meaning unless "
+    "parts show it (e.g., fui → ir or ser). Explain suffixes only in parts. Use note for one short "
     "sentence only if it adds emphasis, idiom, tone, or register. Give each idiom component its own entry, "
     "and put the combined meaning only in the final component's note.");
 const QString alignmentInstructions = QStringLiteral(

@@ -24,6 +24,7 @@ class HistoryServer : public QTcpServer {
 public:
     QList<QByteArray> responses;
     int requests = 0;
+    int holdRequest = 0;
     HistoryServer() {
         if (!listen(QHostAddress::LocalHost))
             qFatal("Cannot start lookup history fixture");
@@ -36,7 +37,8 @@ public:
                 if (!request.contains("\r\n\r\n") || socket->property("sent").toBool())
                     return;
                 socket->setProperty("sent", true);
-                ++requests;
+                if (++requests == holdRequest)
+                    return;
                 const auto body = responses.isEmpty() ? QByteArray("{}") : responses.takeFirst();
                 socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
                               QByteArray::number(body.size()) + "\r\n\r\n" + body);
@@ -257,6 +259,62 @@ private slots:
         QCOMPARE(kinds.value("followup"), 1);
         QCOMPARE(kinds.value("save"), 1);
     }
+    void incompleteWordRepairKeepsTheKnownMeaning_data() {
+        QTest::addColumn<bool>("switchWords");
+        QTest::newRow("failed repair") << false;
+        QTest::newRow("switch during repair") << true;
+    }
+    void incompleteWordRepairKeepsTheKnownMeaning() {
+        QFETCH(bool, switchWords);
+        QTemporaryDir directory;
+        HistoryServer server;
+        server.responses = {HistoryServer::stream(R"({"entries":[
+            {"word":"O","partOfSpeech":"pronoun","meaning":"it","parts":[]},
+            {"word":"gazetedir","partOfSpeech":"noun","meaning":"it is a newspaper"}]})"),
+            "data: {\"error\":{}}\n\n"};
+        if (switchWords)
+            server.holdRequest = 2;
+        StudyServices study(directory.path(), [](const QString &) { return QByteArray(); });
+        QVERIFY(study.settings()->configure(server.origin(), "fixture", "https://example.org/%s", false));
+        QVERIFY(study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}}));
+        HistoryPlayback playback;
+        SubtitleTimeline timeline;
+        const QString cue = "O gazetedir.";
+        timeline.replacePrimary({{0, 4000, cue, {}}});
+        StudyInteraction interaction(playback, timeline);
+        interaction.setServices(&study);
+        interaction.setMedia(directory.filePath("fixture.webm"));
+        interaction.lookupWordAt(cue, 0);
+        QTRY_COMPARE(study.words()->state(), QString("complete"));
+        interaction.lookupWordAt(cue, 3);
+        QTRY_COMPARE(server.requests, 2);
+        if (switchWords) {
+            QCOMPARE(study.words()->state(), QString("loading"));
+            interaction.lookupWordAt(cue, 0);
+            QCOMPARE(study.words()->state(), QString("complete"));
+        } else {
+            QTRY_COMPARE_WITH_TIMEOUT(study.words()->state(), QString("complete"), 1500);
+        }
+
+        study.history()->flush();
+        QFile history(directory.filePath("lookups.jsonl"));
+        QVERIFY(history.open(QIODevice::ReadOnly));
+        QJsonObject result;
+        while (!history.atEnd()) {
+            const auto event = QJsonDocument::fromJson(history.readLine()).object();
+            if (event.value("selection") == "gazetedir" && event.contains("result"))
+                result = event.value("result").toObject();
+        }
+        QCOMPARE(result.value("meaning").toString(), QString("it is a newspaper"));
+        QVERIFY(!result.contains("parts"));
+        if (switchWords)
+            interaction.lookupWordAt(cue, 3);
+        QCOMPARE(study.words()->state(), QString("complete"));
+        QCOMPARE(study.words()->meanings(), QStringList{"it is a newspaper"});
+        QVERIFY(study.words()->parts().isEmpty());
+        QCOMPARE(server.requests, 2);
+    }
+
     void allKindsTruncateLineBreakdownAndOmitUnavailableContext() {
         QTemporaryDir directory;
         ProfileStore profile(directory.path());

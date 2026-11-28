@@ -457,14 +457,34 @@ private slots:
             << QByteArray(R"([{"text":"gazete","meaning":"newspaper","kind":"stem"},
                               {"text":"dir","meaning":42,"kind":"suffix"}])")
             << QStringList{};
-        QTest::newRow("dotted I and apostrophe")
+        QTest::newRow("wrong apostrophe shape")
             << QString("İstanbul'da")
             << QByteArray(R"([["istanbul’","Istanbul","stem"],["da","in","suffix"]])")
-            << QStringList{"İstanbul", "da"};
+            << QStringList{};
         QTest::newRow("apostrophe omitted")
             << QString("İstanbul'da")
             << QByteArray(R"([["İstanbul","Istanbul","stem"],["da","in","suffix"]])")
-            << QStringList{"İstanbul", "da"};
+            << QStringList{};
+        QTest::newRow("apostrophe at end of stem")
+            << QString("İstanbul'da")
+            << QByteArray("[[\"İstanbul'\",\"Istanbul\",\"stem\"],[\"da\",\"in\",\"suffix\"]]")
+            << QStringList{"İstanbul'", "da"};
+        QTest::newRow("apostrophe at start of suffix")
+            << QString("İstanbul’da")
+            << QByteArray(R"([["İstanbul","Istanbul","stem"],["’da","in","suffix"]])")
+            << QStringList{"İstanbul", "’da"};
+        QTest::newRow("meaning lists hyphenated variants")
+            << QString("okuma")
+            << QByteArray("[[\"oku\",\"read\",\"stem\"],[\"ma\",\"not (-ma/-me)\",\"suffix\"]]")
+            << QStringList{};
+        QTest::newRow("meaning lists bare variants")
+            << QString("okuma")
+            << QByteArray(R"([["oku","read","stem"],["ma","ma/me","suffix"]])")
+            << QStringList{};
+        QTest::newRow("meaning separates pronouns with a slash")
+            << QString("okudu")
+            << QByteArray(R"([["oku","read","stem"],["du","he/she did","suffix"]])")
+            << QStringList{"oku", "du"};
         QTest::newRow("wrong Turkish vowel")
             << QString("okumadı") << QByteArray(R"([["okuma","not read","stem"],["di","past","suffix"]])")
             << QStringList{};
@@ -527,7 +547,7 @@ private slots:
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
         int requests = 0;
-        bool truncate = false;
+        bool shortBatch = false, truncate = false;
         QList<QJsonObject> submitted;
         const auto frame = [](const QByteArray &content, const QString &finish = {}) {
             QJsonObject choice{{"delta", QJsonObject{{"content", QString::fromUtf8(content)}}}};
@@ -554,7 +574,7 @@ private slots:
                 if (request.value("stream").toBool()) {
                     const auto words = data.value("words").toArray();
                     for (int index = 0; index < words.size(); ++index) {
-                        if (truncate && index > 0) break;
+                        if (shortBatch && index > 0) break;
                         QJsonObject entry{{"word", words[index]},
                                           {"partOfSpeech", "verb"},
                                           {"meaning", "meaning of " + words[index].toString()},
@@ -626,23 +646,34 @@ private slots:
         QTest::qWait(300);
         QCOMPARE(lookup.state(), QString("idle"));
         QCOMPARE(requests, 4);
-        // A partial response keeps completed cards; retry only requests missing words.
-        context.insert("clickedSubtitle", "One two.");
-        truncate = true;
-        lookup.lookupContext("One", context, endpoint, "local-test", true);
-        QTRY_COMPARE(lookup.state(), QString("complete"));
-        lookup.lookupContext("two", context, endpoint, "local-test", true);
-        QTRY_COMPARE(lookup.state(), QString("failed"));
-        QCOMPARE(requests, 5);
-        lookup.lookupContext("One", context, endpoint, "local-test", true);
-        QCOMPARE(lookup.state(), QString("complete"));
-        truncate = false;
-        lookup.lookupContext("two", context, endpoint, "local-test", true);
-        QTRY_COMPARE(lookup.state(), QString("complete"));
-        QCOMPARE(requests, 6);
-        const auto retryContext = QJsonDocument::fromJson(submitted.last().value("messages").toArray().last().toObject().value("content").toString().toUtf8()).object();
-        QCOMPARE(retryContext.value("words").toArray(), QJsonArray{"two"});
-        lookup.cancel();
+        QStringList states;
+        connect(&lookup, &WordLookup::changed, &server, [&] { states.append(lookup.state()); });
+        for (const bool endsEarly : {false, true}) {
+            // Whether it stops cleanly or ends early, the first word arrives while the reply is open.
+            context.insert("clickedSubtitle", "One two three.");
+            context.insert("sourceCue", endsEarly ? "Truncated batch." : "Short batch.");
+            const int before = requests;
+            shortBatch = true;
+            truncate = endsEarly;
+            lookup.lookupContext("One", context, endpoint, "local-test", true);
+            QTRY_COMPARE(lookup.state(), QString("complete"));
+            QCOMPARE(requests, before + 1);
+            shortBatch = truncate = false;
+            for (const auto &missing : {QString("two"), QString("three")}) {
+                const int beforeClick = requests;
+                lookup.lookupContext(missing, context, endpoint, "local-test", true);
+                QCOMPARE(lookup.state(), QString("loading"));
+                QCOMPARE(requests, beforeClick);
+                QTRY_COMPARE_WITH_TIMEOUT(lookup.state(), QString("complete"), 1800);
+                QCOMPARE(lookup.meanings(), QStringList{"meaning of " + missing});
+                QCOMPARE(requests, beforeClick + 1);
+                const auto payload = QJsonDocument::fromJson(submitted.last().value("messages").toArray()
+                                          .last().toObject().value("content").toString().toUtf8()).object();
+                QCOMPARE(payload.value("words").toArray(), QJsonArray{missing});
+            }
+            QVERIFY(!states.contains("failed"));
+            lookup.cancel();
+        }
     }
 
     void wordLookupRepairsMissingParts_data() {
