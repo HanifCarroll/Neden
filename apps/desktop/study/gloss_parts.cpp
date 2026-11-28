@@ -17,18 +17,22 @@ QString fold(QString text, bool turkic) {
 }
 
 bool listsSuffixVariants(const QString &meaning, QString spelling, bool suffix) {
-    if (!meaning.contains(u'/')) return false;
-    static const QRegularExpression list(
-        R"(\(?\p{Pd}?\p{L}[\p{L}\p{M}]*\)?(?:\s*/\s*\(?\p{Pd}?\p{L}[\p{L}\p{M}]*\)?)+)");
+    static const auto formPattern = QStringLiteral(R"((?:\(\s*)?\p{Pd}?\p{L}[\p{L}\p{M}]*\p{Pd}?(?:\s*\))?)");
+    static const QRegularExpression separator(R"(\s*/\s*|\s*,\s*(?:or\s+)?|\s+or\s+)",
+                                              QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression list(formPattern + "(?:(?:" + separator.pattern() + ")" + formPattern + ")+",
+                                         QRegularExpression::CaseInsensitiveOption);
     if (apostrophe(spelling.front())) spelling.remove(0, 1);
     if (!spelling.isEmpty() && apostrophe(spelling.back())) spelling.chop(1);
     const bool turkic = spelling.contains(u'ı') || spelling.contains(u'İ');
     auto matches = list.globalMatch(meaning);
     while (matches.hasNext()) {
-        for (auto form : matches.next().captured().split(u'/')) {
-            form = form.trimmed().remove(u'(').remove(u')').normalized(QString::NormalizationForm_C);
+        for (auto form : matches.next().captured().split(separator)) {
+            form = form.remove(u'(').remove(u')').trimmed().normalized(QString::NormalizationForm_C);
+            if (form.isEmpty()) continue;
             // shortcut: bare lists without the displayed suffix are ambiguous; use language-aware parsing if needed.
             if (form.front().category() == QChar::Punctuation_Dash ||
+                form.back().category() == QChar::Punctuation_Dash ||
                 (suffix && fold(form, turkic) == fold(spelling, turkic)))
                 return true;
         }

@@ -230,19 +230,17 @@ void WordLookup::lookupContext(const QString &word, const QJsonObject &context, 
             batchReply = nullptr;
             batchWord.clear();
             networkReply->deleteLater();
-            if (line && !singleWord.isEmpty()) line->settleMeaning(singleWord);
             if (line && selectedWord != singleWord && line->needsRepair(selectedWord))
                 lookupContext(selectedWord, selectedContext, providerEndpoint, providerModel, providerNeedsNoKey);
             else
-                showSelectedCard();
+                showSelectedCard(selectedWord == singleWord);
         });
         showSelectedCard();
     } catch (const std::exception &error) {
         abortDetails();
         abortBatch();
-        if (auto *line = repairing ? cache.object(cacheKey) : nullptr; line && line->needsParts(word)) {
-            line->settleMeaning(word);
-            showSelectedCard();
+        if (const auto *line = repairing ? cache.object(cacheKey) : nullptr; line && line->needsParts(word)) {
+            showSelectedCard(true);
             return;
         }
         clearCard();
@@ -256,7 +254,8 @@ void WordLookup::lookupContext(const QString &word, const QJsonObject &context, 
 void WordLookup::consumeBatch(bool singleWord) {
     if (!batchReply || !batchError.isEmpty()) return;
     // Preserve the bounded hosted JSON error for the completion handler.
-    if (batchReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() >= 400) return;
+    const auto status = batchReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status >= 400) return;
     try {
         batch.append(batchReply->readAll());
         bool selectedCardArrived = false;
@@ -265,9 +264,14 @@ void WordLookup::consumeBatch(bool singleWord) {
             const auto entries = batch.entries();
             for (auto entry = entries.begin(); entry != entries.end(); ++entry) {
                 if (line->hasCard(entry.key())) continue;
-                auto card = entry.value();
-                // An individual answer gets no further automatic retry.
-                if (singleWord && !card.contains("parts")) card.insert("parts", QVariantList{});
+                auto card = line->cards.value(entry.key());
+                if (singleWord && !entry->contains("parts")) {
+                    // Keep the fallback untouched unless the individual answer finishes successfully.
+                    if (!batchReply->isFinished() || status != 200 ||
+                        batchReply->error() != QNetworkReply::NoError || !batch.complete()) continue;
+                    card.insert("parts", QVariantList{});
+                }
+                card.insert(entry.value());
                 line->cards.insert(entry.key(), card);
                 if (card.contains("parts")) emit cardReady(entry.key(), card);
             }
@@ -290,10 +294,10 @@ void WordLookup::clearCard() {
     alternativeSenses.clear();
     relatedUses.clear();
 }
-void WordLookup::showSelectedCard() {
+void WordLookup::showSelectedCard(bool allowFallback) {
     clearCard();
     const auto *line = cache.object(cacheKey);
-    if (line && line->hasCard(selectedWord)) {
+    if (line && (line->hasCard(selectedWord) || (allowFallback && line->needsParts(selectedWord)))) {
         const auto answer = line->cards.value(selectedWord);
         definitions = {answer.value("meaning").toString()};
         baseWord = answer.value("lemma").toString();
@@ -423,7 +427,7 @@ void WordLookup::observe(QNetworkReply *networkReply) {
             }
             detailState = "complete";
             emit detailsReady(answer);
-            showSelectedCard();
+            showSelectedCard(true);
         } catch (const std::exception &error) {
             detailState = "failed";
             detailMessage = QString::fromUtf8(error.what());
@@ -436,10 +440,7 @@ void WordLookup::observe(QNetworkReply *networkReply) {
 void WordLookup::finishSelection() {
     auto *line = cache.object(cacheKey);
     if (!line || !line->needsParts(selectedWord)) return;
-    if (batchReply && batchWord == selectedWord) {
-        line->settleMeaning(selectedWord);
-        abortBatch();
-    }
+    if (batchReply && batchWord == selectedWord) abortBatch();
     emit cardReady(selectedWord, line->cards.value(selectedWord));
 }
 

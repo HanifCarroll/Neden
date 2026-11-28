@@ -69,15 +69,12 @@ private:
         bool needsRepair(const QString &word) const {
             return !hasCard(word) && (batchFinished || cards.contains(word));
         }
-        void settleMeaning(const QString &word) {
-            if (needsParts(word)) cards[word].insert("parts", QVariantList{});
-        }
     };
     QString contextCacheKey(const QJsonObject &context, const QString &endpoint,
                             const QString &model, bool noKeyRequired) const;
     void observe(QNetworkReply *reply);
     void consumeBatch(bool singleWord);
-    void showSelectedCard();
+    void showSelectedCard(bool allowFallback = false);
     void finishSelection();
     void abortDetails();
     void abortBatch();

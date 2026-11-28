@@ -477,6 +477,13 @@ private slots:
             << QString("okuma")
             << QByteArray("[[\"oku\",\"read\",\"stem\"],[\"ma\",\"not (-ma/-me)\",\"suffix\"]]")
             << QStringList{};
+        for (const auto *meaning : {"not (-ma, -me)", "not (-ma or -me)", "-ma or -me", "me-, mı-",
+                                    "ma, me", "ma or me"}) {
+            QTest::newRow(meaning)
+                << QString("okuma")
+                << (QByteArray("[[\"oku\",\"read\",\"stem\"],[\"ma\",\"") + meaning + "\",\"suffix\"]]")
+                << QStringList{};
+        }
         QTest::newRow("meaning lists bare variants")
             << QString("okuma")
             << QByteArray(R"([["oku","read","stem"],["ma","ma/me","suffix"]])")
@@ -485,6 +492,10 @@ private slots:
             << QString("okudu")
             << QByteArray(R"([["oku","read","stem"],["du","he/she did","suffix"]])")
             << QStringList{"oku", "du"};
+        QTest::newRow("meaning separates pronouns with a comma")
+            << QString("okudum")
+            << QByteArray(R"([["oku","read","stem"],["du","past","suffix"],["m","I, me","suffix"]])")
+            << QStringList{"oku", "du", "m"};
         QTest::newRow("wrong Turkish vowel")
             << QString("okumadı") << QByteArray(R"([["okuma","not read","stem"],["di","past","suffix"]])")
             << QStringList{};

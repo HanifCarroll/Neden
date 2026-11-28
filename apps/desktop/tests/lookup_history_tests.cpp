@@ -23,6 +23,7 @@ public:
 class HistoryServer : public QTcpServer {
 public:
     QList<QByteArray> responses;
+    QByteArray lastRequestBody;
     int requests = 0;
     int holdRequest = 0;
     HistoryServer() {
@@ -34,8 +35,17 @@ public:
             connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
                 auto request = socket->property("request").toByteArray() + socket->readAll();
                 socket->setProperty("request", request);
-                if (!request.contains("\r\n\r\n") || socket->property("sent").toBool())
+                const auto boundary = request.indexOf("\r\n\r\n");
+                if (boundary < 0 || socket->property("sent").toBool())
                     return;
+                qsizetype length = 0;
+                for (const auto &line : request.left(boundary).split('\n')) {
+                    if (line.toLower().startsWith("content-length:"))
+                        length = line.mid(line.indexOf(':') + 1).trimmed().toLongLong();
+                }
+                if (request.size() < boundary + 4 + length)
+                    return;
+                lastRequestBody = request.mid(boundary + 4, length);
                 socket->setProperty("sent", true);
                 if (++requests == holdRequest)
                     return;
@@ -270,10 +280,14 @@ private slots:
         HistoryServer server;
         server.responses = {HistoryServer::stream(R"({"entries":[
             {"word":"O","partOfSpeech":"pronoun","meaning":"it","parts":[]},
-            {"word":"gazetedir","partOfSpeech":"noun","meaning":"it is a newspaper"}]})"),
-            "data: {\"error\":{}}\n\n"};
+            {"word":"gazetedir","partOfSpeech":"noun","meaning":"it is a newspaper"}]})")};
         if (switchWords)
             server.holdRequest = 2;
+        else
+            server.responses.append("data: {\"error\":{}}\n\n");
+        server.responses.append(HistoryServer::stream(R"({"entries":[
+            {"word":"gazetedir","partOfSpeech":"noun","meaning":"it is a newspaper",
+             "parts":[["gazete","newspaper","stem"],["dir","is","suffix"]]}]})"));
         StudyServices study(directory.path(), [](const QString &) { return QByteArray(); });
         QVERIFY(study.settings()->configure(server.origin(), "fixture", "https://example.org/%s", false));
         QVERIFY(study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}}));
@@ -294,6 +308,8 @@ private slots:
             QCOMPARE(study.words()->state(), QString("complete"));
         } else {
             QTRY_COMPARE_WITH_TIMEOUT(study.words()->state(), QString("complete"), 1500);
+            QCOMPARE(study.words()->meanings(), QStringList{"it is a newspaper"});
+            QVERIFY(study.words()->parts().isEmpty());
         }
 
         study.history()->flush();
@@ -307,12 +323,21 @@ private slots:
         }
         QCOMPARE(result.value("meaning").toString(), QString("it is a newspaper"));
         QVERIFY(!result.contains("parts"));
-        if (switchWords)
-            interaction.lookupWordAt(cue, 3);
-        QCOMPARE(study.words()->state(), QString("complete"));
+        interaction.lookupWordAt(cue, 3);
+        QTRY_COMPARE_WITH_TIMEOUT(server.requests, 3, 1500);
+        const auto request = QJsonDocument::fromJson(server.lastRequestBody).object();
+        const auto content = request.value("messages").toArray().last().toObject().value("content").toString();
+        const auto payload = QJsonDocument::fromJson(content.toUtf8()).object();
+        QCOMPARE(payload.value("words").toArray(), QJsonArray{"gazetedir"});
+        QTRY_COMPARE(study.words()->state(), QString("complete"));
         QCOMPARE(study.words()->meanings(), QStringList{"it is a newspaper"});
+        QCOMPARE(study.words()->parts().size(), 2);
+        interaction.lookupWordAt(cue, 0); // The provider's explicit empty array is still a cache hit.
+        QCOMPARE(study.words()->state(), QString("complete"));
         QVERIFY(study.words()->parts().isEmpty());
-        QCOMPARE(server.requests, 2);
+        interaction.lookupWordAt(cue, 3);
+        QCOMPARE(study.words()->parts().size(), 2);
+        QCOMPARE(server.requests, 3);
     }
 
     void allKindsTruncateLineBreakdownAndOmitUnavailableContext() {
