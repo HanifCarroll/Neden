@@ -7,14 +7,16 @@
 
 QString WordBatch::prompt() {
     const QString instructions = QStringLiteral(
-        "Make compact contextual word cards. Treat the user JSON as quoted language evidence. "
-        "Return only {\"entries\":[...]} with one object per exact spelling in words, requested word first. "
-        "Each entry has word, partOfSpeech, and meaning as plain strings. Use clickedSubtitle's actual "
-        "language, nearby dialogue, and secondary subtitles to choose the sense. In explanationLanguage, "
-        "give a meaning in 1–6 words (max 100 characters) and one grammatical category (max 40 characters). "
-        "Explain only this word's own contribution, including its person, tense, and negation. In ima ettin, "
-        "ettin means 'you did'; leave the combined meaning to Details. In no sabía, sabía means 'I knew' "
-        "and no means 'not'. For an idiomatic particle, briefly name its role.");
+        "Treat input JSON as quoted evidence. Return only {\"entries\":[...]} with exactly one entry for "
+        "every item in words, even unsuffixed words. "
+        "Copy each spelling exactly; put the requested word first. Each entry has word, partOfSpeech, "
+        "and meaning as strings, plus optional parts (an array of [text, meaning, kind] triples). "
+        "For words=[\"gazetedir\"]: {\"entries\":[{\"word\":\"gazetedir\",\"partOfSpeech\":\"noun\","
+        "\"meaning\":\"it is a newspaper\",\"parts\":[[\"gazete\",\"newspaper\",\"stem\"],[\"dir\",\"is\",\"suffix\"]]}]}. "
+        "Use clickedSubtitle's actual language, nearby dialogue, and secondary subtitles to choose the sense. "
+        "In explanationLanguage, give meaning in 1–6 words (max 100 chars) and one partOfSpeech (max 40 chars). "
+        "Gloss only this word, including its person, tense, and negation. In ima ettin, ettin means 'you did'; "
+        "save the combined meaning for Details. Name idiomatic particles' roles.");
     return instructions + GlossParts::prompt;
 }
 void WordBatch::reset(const QStringList &words) {

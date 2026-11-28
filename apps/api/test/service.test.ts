@@ -77,6 +77,20 @@ describe("request boundary", () => {
     expect(aligned.messages[0].content).toContain("alignment");
     expect(aligned.max_tokens).toBe(2500);
   });
+  it("lists parts in the word-line entry schema and shows a suffixed entry", () => {
+    const word = "gazetedir";
+    const request = studyRequest.parse({
+      operation: "word", wordFormat: "line", word, words: [word],
+      context: { ...context, clickedSubtitle: word },
+    });
+    const system = providerBody(request).messages[0].content;
+    expect(system).toMatch(/Each entry has word, partOfSpeech, and meaning[^.]+optional parts[^.]+triples/);
+    expect(system).toContain("exactly one entry for every item in words");
+    expect(system).toContain(JSON.stringify({ entries: [{
+      word, partOfSpeech: "noun", meaning: "it is a newspaper",
+      parts: [["gazete", "newspaper", "stem"], ["dir", "is", "suffix"]],
+    }] }));
+  });
   it("shows individual suffixes and buffer consonants in both hosted prompts", () => {
     const word = "okumadıysam";
     const evidence = { ...context, selection: word, clickedSubtitle: word };
@@ -92,6 +106,8 @@ describe("request boundary", () => {
     ]) {
       const system = providerBody(studyRequest.parse(request)).messages[0].content;
       expect(system).toContain("Never merge suffixes");
+      expect(system).toContain("spell the word exactly, letter for letter");
+      expect(system).toContain("ğ is never a link");
       for (const [example, parts] of Object.entries(splits)) {
         expect(system).toContain(`${example}: ${JSON.stringify(parts)}`);
       }
