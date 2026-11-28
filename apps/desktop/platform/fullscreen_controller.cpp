@@ -1,7 +1,7 @@
 #include "fullscreen_controller.h"
 
 struct FullscreenController::NativeState {};
-FullscreenController::FullscreenController(QObject *parent)
+FullscreenController::FullscreenController(QObject *parent, PreferenceStore)
     : QObject(parent), native(std::make_unique<NativeState>()) {}
 FullscreenController::~FullscreenController() = default;
 

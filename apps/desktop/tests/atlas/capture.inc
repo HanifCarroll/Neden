@@ -73,6 +73,11 @@ void NativeUiChecks::captureAtlas() {
     QVERIFY(fixtures.exists());
     const QSize viewport(1280, 756);
     QCOMPARE(window->size(), viewport);
+    StudyResponseServer server;
+    QVERIFY2(server.listen(QHostAddress::LocalHost), qPrintable(server.errorString()));
+    QFile ready(output.filePath("setup-ready"));
+    QVERIFY(ready.open(QIODevice::WriteOnly));
+    ready.close();
     const auto item = [this](const char *name) { return visualItem(window->contentItem(), name); };
     const auto object = [this](const char *name) { return window->findChild<QObject *>(name); };
     const auto ids = qEnvironmentVariable("NEDEN_ATLAS_STATES").split(',');
@@ -211,7 +216,6 @@ void NativeUiChecks::captureAtlas() {
     auto *subtitle = item("primarySubtitleText");
     auto *explain = item("primarySubtitleTextExplainButton");
     const auto word = [&] { return wordPoint(subtitle, cue.indexOf("dalmışım") + 2); };
-    StudyResponseServer server;
     study->account()->setEnabled(false);
     configureStudyResponses(server);
     server.explanationResponse = "### Natural meaning\nI got absorbed in the TV.\n\n"
@@ -305,6 +309,7 @@ void NativeUiChecks::captureAtlas() {
     if (snap("settings-subtitles"))
         return;
     openSettingsPage(1);
+    QVERIFY(!fullscreen->nativeMode());
     if (snap("settings-playback"))
         return;
     openSettingsPage(3);

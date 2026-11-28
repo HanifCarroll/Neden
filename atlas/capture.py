@@ -100,6 +100,8 @@ def capture_attempt(ids, images, out, scratch):
                 print(f"Native capture exited with status {status}", file=sys.stderr)
         except subprocess.TimeoutExpired:
             print("Native capture timed out", file=sys.stderr)
+        if not (shots / "setup-ready").is_file():
+            raise RuntimeError("native window or loopback fixture did not initialize; see stderr above")
 
         captured = set()
         for state in ids:
@@ -129,12 +131,12 @@ def capture(requested, images, out, scratch):
     }
 
 
-def main():
+def capture_from_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--only", metavar="ID,ID,...")
     try:
-        args = parser.parse_args()
+        args = parser.parse_args(argv)
     except SystemExit as error:
         return 1 if error.code else 0
     manifest = json.loads((ROOT / "atlas/atlas.json").read_text(encoding="utf-8"))
@@ -148,6 +150,8 @@ def main():
             # A stable framework path lets Ninja reuse object files on selective runs.
             local_frameworks = BUILD / "playback-frameworks"
             BUILD.mkdir(parents=True, exist_ok=True)
+            if local_frameworks.exists():
+                shutil.rmtree(local_frameworks)
             local_frameworks.mkdir(mode=0o700)
             try:
                 build(local_frameworks)
@@ -165,12 +169,16 @@ def interrupted(signum, frame):
     raise KeyboardInterrupt
 
 
-if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, interrupted)
+def main(argv=None):
     try:
-        sys.exit(main())
+        return capture_from_args(argv)
     except KeyboardInterrupt:
-        sys.exit(130)
+        return 130
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
         print(f"Atlas capture setup failed: {error}", file=sys.stderr)
-        sys.exit(1)
+        return 1
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, interrupted)
+    sys.exit(main())

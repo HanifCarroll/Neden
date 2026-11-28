@@ -130,6 +130,7 @@ private:
     double stoppedAt = 0;
 
     void createWindow() {
+        QVERIFY(profile.isValid());
         appearance = std::make_unique<SubtitleAppearance>(profile.path());
         playback = std::make_unique<MpvPlayback>();
         recent = std::make_unique<RecentVideos>(profile.path());
@@ -140,7 +141,10 @@ private:
         study->subtitleTools()->setDecoder(EmbeddedSubtitles::read);
         session->setStudyServices(study.get());
         session->setRecentVideos(recent.get());
-        fullscreen = std::make_unique<FullscreenController>();
+        const auto preferenceStore = qEnvironmentVariableIsSet("NEDEN_ATLAS_STATES")
+                                         ? FullscreenController::PreferenceStore::Memory
+                                         : FullscreenController::PreferenceStore::System;
+        fullscreen = std::make_unique<FullscreenController>(nullptr, preferenceStore);
         engine = std::make_unique<QQmlApplicationEngine>();
         engine->setInitialProperties({{"appearance", QVariant::fromValue(appearance.get())},
                                       {"session", QVariant::fromValue(session.get())},
@@ -256,7 +260,7 @@ private:
     }
 
     void configureStudyResponses(StudyResponseServer &server) {
-        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QVERIFY(server.isListening() || server.listen(QHostAddress::LocalHost));
         QVERIFY(study->settings()->configure(QString("http://127.0.0.1:%1").arg(server.serverPort()), "mock",
                                              "https://example.org/%s", false));
         QVERIFY(study->settings()->configureLearning({{"wordProvider", "ai"},
