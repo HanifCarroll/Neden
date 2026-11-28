@@ -18,8 +18,13 @@
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQuickItem>
+#include <QQuickPaintedItem>
+#include <QPainter>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSaveFile>
+#include <QSet>
+#include <mpv/render.h>
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QScreen>
@@ -275,6 +280,7 @@ private:
     }
 
 private slots:
+    void captureAtlas();
     void captureWebsiteScreenshots() {
         if (!qEnvironmentVariableIsSet("NEDEN_CAPTURE_WEBSITE"))
             QSKIP("Opt-in website capture uses original sample media and deterministic study responses.");
@@ -341,6 +347,7 @@ private slots:
 
     void init() {
         const QStringList headlessChecks{
+            "captureAtlas",
             "openingMediaShowsTranscriptOnlyWithoutPrimarySubtitles",
             "openingWaitsForMpvPrimarySubtitleSelection",
             "switchingVideosKeepsTheInspectorClosedForAnMpvSelectedTrack",
@@ -382,6 +389,8 @@ private slots:
     void initTestCase() {
         if (qEnvironmentVariableIsSet("NEDEN_CHECK_HEADLESS")) {
             createWindow();
+            if (qEnvironmentVariableIsSet("NEDEN_ATLAS_STATES"))
+                return;
             QFile videoFile(profile.filePath("headless-placeholder.webm"));
             QVERIFY(videoFile.open(QIODevice::WriteOnly));
             videoFile.close();
@@ -3148,6 +3157,8 @@ private slots:
 
     void cleanupTestCase() { destroyWindow(); }
 };
+
+#include "atlas/capture.inc"
 
 int main(int argc, char **argv) {
     qputenv("QSG_RENDER_LOOP", "basic");
