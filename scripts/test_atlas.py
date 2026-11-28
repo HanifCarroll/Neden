@@ -48,6 +48,12 @@ class AtlasManifestTest(unittest.TestCase):
                     self.assertIn("shared/icons/lucide/search.svg", sources)
                 if state["id"] == "find-subtitles":
                     self.assertIn("apps/desktop/app/app_settings.h", sources)
+                if state["id"] == "settings-playback":
+                    self.assertFalse({"apps/desktop/ui/SegmentBar.qml",
+                                      "apps/desktop/ui/SegmentButton.qml"}.difference(sources))
+                if state["id"] == "word-hover":
+                    self.assertFalse({"apps/desktop/study/word_lookup.cpp",
+                                      "apps/desktop/study/word_lookup.h"}.difference(sources))
                 for path in sources:
                     if path.startswith("shared/icons"):
                         self.assertRegex(path, r"\Ashared/icons/lucide/[a-z0-9-]+\.svg\Z")
