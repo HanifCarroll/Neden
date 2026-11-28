@@ -85,7 +85,9 @@ describe("request boundary", () => {
     });
     const system = providerBody(request).messages[0].content;
     expect(system).toMatch(/Each entry has word, partOfSpeech, and meaning[^.]+optional parts[^.]+triples/);
-    expect(system).toContain("exactly one entry for every item in words");
+    expect(system).toContain("Write the requested word first, then every other item in words once.");
+    expect(system).toContain("Each entry's meaning covers only that word's own form");
+    expect(system).not.toContain("Gloss only this word");
     expect(system).toContain(JSON.stringify({ entries: [{
       word, partOfSpeech: "noun", meaning: "it is a newspaper",
       parts: [["gazete", "newspaper", "stem"], ["dir", "is", "suffix"]],
@@ -107,7 +109,6 @@ describe("request boundary", () => {
       const system = providerBody(studyRequest.parse(request)).messages[0].content;
       expect(system).toContain("Never merge suffixes");
       expect(system).toContain("spell the word exactly, letter for letter");
-      expect(system).toContain("ğ is never a link");
       for (const [example, parts] of Object.entries(splits)) {
         expect(system).toContain(`${example}: ${JSON.stringify(parts)}`);
       }

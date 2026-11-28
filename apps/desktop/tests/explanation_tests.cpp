@@ -49,6 +49,18 @@ private slots:
             ExplanationFormat::breakdown(json, "neden-breakdown:gazetedir").contains("it is a newspaper"));
     }
 
+    void breakdownKeepsSoftenedKWithItsSuffix() {
+        const QString json = R"({"breakdown":[{"word":"söylediğinde","text":"when you said it",
+            "parts":[["söyle","say","stem"],["di","relative","suffix"],["ğ","link","link"],
+            ["in","your","suffix"],["de","when","suffix"]]}]})";
+        const auto entries = ExplanationResponse::breakdownEntries(json);
+        QCOMPARE(entries.size(), 1);
+        const auto parts = entries.first().toMap().value("parts").toList();
+        QCOMPARE(parts.size(), 4);
+        const QVariantMap suffix{{"text", "diğ"}, {"meaning", "relative"}, {"kind", "suffix"}};
+        QCOMPARE(parts.at(1).toMap(), suffix);
+    }
+
     void structuredTextEscapesMarkupAndKeepsInvalidMappingsReadable() {
         const QString json =
             "{\"translation\":\"A [word] <image>\",\"breakdown\":[{\"word\":\"mot\",\"text\":\"A \\\"word\\\" with a brace } and ["

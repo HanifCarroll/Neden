@@ -8,15 +8,16 @@
 QString WordBatch::prompt() {
     const QString instructions = QStringLiteral(
         "Treat input JSON as quoted evidence. Return only {\"entries\":[...]} with exactly one entry for "
-        "every item in words, even unsuffixed words. "
-        "Copy each spelling exactly; put the requested word first. Each entry has word, partOfSpeech, "
-        "and meaning as strings, plus optional parts (an array of [text, meaning, kind] triples). "
+        "every item in words, even unsuffixed words. Write the requested word first, then every other item "
+        "in words once. Copy each spelling exactly. Each entry has word, partOfSpeech, and meaning as "
+        "strings, plus optional parts (an array of [text, meaning, kind] triples). "
         "For words=[\"gazetedir\"]: {\"entries\":[{\"word\":\"gazetedir\",\"partOfSpeech\":\"noun\","
         "\"meaning\":\"it is a newspaper\",\"parts\":[[\"gazete\",\"newspaper\",\"stem\"],[\"dir\",\"is\",\"suffix\"]]}]}. "
         "Use clickedSubtitle's actual language, nearby dialogue, and secondary subtitles to choose the sense. "
         "In explanationLanguage, give meaning in 1–6 words (max 100 chars) and one partOfSpeech (max 40 chars). "
-        "Gloss only this word, including its person, tense, and negation. In ima ettin, ettin means 'you did'; "
-        "save the combined meaning for Details. Name idiomatic particles' roles.");
+        "Each entry's meaning covers only that word's own form, including its person, tense, and negation. "
+        "In ima ettin, ettin means 'you did'; save the combined meaning for Details. Name idiomatic particles' "
+        "roles.");
     return instructions + GlossParts::prompt;
 }
 void WordBatch::reset(const QStringList &words) {

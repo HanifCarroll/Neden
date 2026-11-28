@@ -69,7 +69,14 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
         matched += form;
         offset += text.size();
         hasSuffix |= kind == "suffix";
-        result.append(QVariantMap{{"text", form}, {"meaning", meaning}, {"kind", kind}});
+        // Softened k belongs to the morpheme the model split it from.
+        if (kind == "link" && text.front().toLower() == u'ğ') {
+            auto previous = result.last().toMap();
+            previous["text"] = previous.value("text").toString() + form;
+            result.last() = previous;
+        } else {
+            result.append(QVariantMap{{"text", form}, {"meaning", meaning}, {"kind", kind}});
+        }
     }
 
     // Use Turkic case pairs when either spelling distinguishes dotted and dotless I.
