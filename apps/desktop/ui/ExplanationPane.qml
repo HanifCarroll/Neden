@@ -150,6 +150,7 @@ Item {
                 id: turn
                 required property int index
                 readonly property var modelData: pane.explanation.turns[index]
+                readonly property var breakdown: ExplanationFormat.breakdownEntries(modelData.answer)
                 width: conversation.width
                 // Reserve space below a new question so it can start at the top before
                 // any answer arrives. Streaming expands downward without moving the viewport.
@@ -177,7 +178,57 @@ Item {
                         Layout.minimumHeight: contentHeight
                         Layout.fillWidth: true
                         markdown: turn.modelData.answer
+                        omitBreakdownEntries: turn.breakdown.length > 0
                         scrolling: conversation.moving
+                    }
+                    Column {
+                        id: breakdownList
+                        visible: turn.breakdown.length > 0
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.space2
+                        spacing: Theme.space2
+                        Repeater {
+                            model: turn.breakdown
+                            delegate: RowLayout {
+                                id: entry
+                                required property var modelData
+                                width: breakdownList.width
+                                spacing: Theme.space1
+                                Label {
+                                    text: "•"
+                                    color: Theme.ink
+                                    font.pixelSize: Theme.quotation
+                                    Layout.alignment: Qt.AlignTop
+                                    Accessible.ignored: true
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Theme.space1
+                                    Label {
+                                        text: entry.modelData.heading
+                                        textFormat: Text.StyledText
+                                        color: Theme.ink
+                                        font.pixelSize: Theme.quotation
+                                        wrapMode: Text.Wrap
+                                        Layout.fillWidth: true
+                                    }
+                                    GlossRow {
+                                        objectName: "breakdownGloss-" + entry.modelData.word
+                                        parts: entry.modelData.parts
+                                        Layout.fillWidth: true
+                                    }
+                                    Label {
+                                        visible: text.length > 0
+                                        text: entry.modelData.note
+                                        textFormat: Text.PlainText
+                                        color: Theme.muted
+                                        font.pixelSize: Theme.caption
+                                        wrapMode: Text.Wrap
+                                        Layout.fillWidth: true
+                                    }
+                                }
+                            }
+                        }
                     }
                     Label {
                         visible: turn.modelData.status === "failed" || turn.modelData.status === "incomplete"

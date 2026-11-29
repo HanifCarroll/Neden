@@ -288,7 +288,8 @@ Rectangle {
                         color: Theme.ink
                         font.pixelSize: Theme.title
                         font.weight: Font.DemiBold
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
+                        Layout.minimumWidth: 0
                         Layout.fillWidth: true
                     }
                     IconButton {
@@ -320,6 +321,11 @@ Rectangle {
                         color: Theme.ink
                         font.weight: Font.DemiBold
                     }
+                }
+                GlossRow {
+                    objectName: "wordGloss"
+                    parts: stage.session.study.words.parts
+                    Layout.fillWidth: true
                 }
                 ActionButton {
                     objectName: "wordDetailsButton"

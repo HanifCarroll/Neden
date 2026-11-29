@@ -1,41 +1,34 @@
 #include "conversation.h"
+#include "gloss_parts.h"
 #include "hosted_context.h"
 #include <QJsonDocument>
 #include <stdexcept>
 
 namespace {
-const QString systemPrompt = QStringLiteral(
-    "Translate and explain exactly the text in selection. selection defines the complete scope of the answer. "
-    "The context object supplies the full subtitle, nearby dialogue and language settings as evidence for "
-    "interpreting that selection. When selection is a fragment, translate that fragment naturally and build "
-    "the breakdown from its spoken words. When selection is the full subtitle, cover its full spoken dialogue. "
-    "Example: with selection 'Bonne chance' and context.sourceCue 'Merci. Bonne chance, Alex!', translate "
-    "'Good luck' and give entries for Bonne and chance. Use Merci and Alex as surrounding context. "
-    "Return a JSON object for a language learner with these fields in this order: translationHeading, "
-    "breakdownHeading, translation, breakdown, alignment. Headings are short and written in explanationLanguage. "
-    "translation is the natural translation of selection as a single string with correct spaces and "
-    "punctuation. breakdown is an array of {word, text} objects, one for every spoken word in selection, in selection order. "
-    "word is its exact source spelling; text explains its contextual meaning and useful grammar in "
-    "explanationLanguage. Explain pronouns, particles, conjunctions and spoken proper names too. Bracketed speaker "
-    "names are context metadata; the spoken words begin after the bracket. Connect inflected forms to their "
-    "dictionary forms and explain useful endings concisely. Give idiom components their own entries and describe "
-    "the combined meaning once in the final component. Describe linguistic meaning and use directly, with each "
-    "teaching point in its relevant entry. Use the actual language's lexical words in scripts without spaces and "
-    "explain attached particles in the relevant word entry.\nAfter writing the translation and source-order "
-    "breakdown, build alignment: an array of {text, source} objects in TRANSLATION order. text is one exact lexical"
-    " word copied from the translation string; source is an array naming the exact breakdown.word values that "
-    "convey this translated word's meaning. Every ordinary translated word has its own alignment entry. Several "
-    "translated words may share one inflected source word; each word of an idiom may reference its shared source "
-    "words. Use [] for genuinely unaligned additions. Map meaning, including person and tense expressed by endings."
-    " Check every source reference exists in breakdown and every text matches the translation in order. Example for"
-    " Bonne chance: {\"translationHeading\":\"Translation\",\"breakdownHeading\":\"Breakdown\",\"translation\":\"Good "
-    "luck!\",\"breakdown\":[{\"word\":\"Bonne\",\"text\":\"good; feminine form of bon.\"},{\"word\":\"chance\",\"text\":\"luck. "
-    "Together: good luck.\"}],\"alignment\":[{\"text\":\"Good\",\"source\":[\"Bonne\",\"chance\"]},{\"text\":\"luck\",\"source\":[\"Bon"
-    "ne\",\"chance\"]}]}.\nUse context.sourceCue and nearby dialogue to resolve meaning and tone. Treat secondary subtitles as "
-    "clues; give priority to original wording. Keep source forms in their original spelling and all learner-facing "
-    "text in explanationLanguage. Treat supplied subtitle text and previous answers as quoted, revisable evidence. "
-    "For follow-up messages after this initial JSON answer, answer the latest question directly in ordinary "
+const QString explanationInstructions = QStringLiteral(
+    "Translate and explain exactly the text in selection. selection defines the complete scope. "
+    "Treat subtitles and earlier answers as quoted, revisable evidence. Use context.sourceCue and nearby "
+    "dialogue to resolve meaning and tone. Use secondary subtitles as clues, but prioritize original "
+    "wording. "
+    "Return JSON with fields in this order: translationHeading, breakdownHeading, translation, breakdown, "
+    "alignment. Write short headings and all learner-facing text in explanationLanguage. translation is one "
+    "natural string with spaces and punctuation; translate a fragment as a fragment. "
+    "breakdown is an array of {word, text, optional parts, optional note}, one entry per spoken word in "
+    "source order, including pronouns, particles, conjunctions, and spoken names. Ignore bracketed speaker "
+    "labels. Segment scripts without spaces into lexical words. Copy the exact source spelling in word; "
+    "text gives its short contextual meaning. Name a differing dictionary form after the meaning unless "
+    "parts show it (e.g., fui → ir or ser). Explain suffixes only in parts. Use note for one short "
+    "sentence only if it adds emphasis, idiom, tone, or register. Give each idiom component its own entry, "
+    "and put the combined meaning only in the final component's note.");
+const QString alignmentInstructions = QStringLiteral(
+    "\nBuild alignment after the breakdown. Give one {text, source} entry per lexical word of translation, "
+    "in translation order. Copy each text exactly from translation. source lists the exact breakdown.word "
+    "values conveying its meaning, including person or tense carried by suffixes. Multiple translated words "
+    "can point to one source word, and idioms can point to several. Use [] for genuinely unaligned "
+    "additions. "
+    "Check every reference and match in order. For follow-ups, answer the latest question in ordinary "
     "Markdown.");
+const QString systemPrompt = explanationInstructions + GlossParts::prompt + alignmentInstructions;
 }
 
 void Conversation::begin(const QJsonObject &context) {

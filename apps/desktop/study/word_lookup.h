@@ -24,6 +24,7 @@ class WordLookup : public QObject {
     Q_PROPERTY(QStringList meanings READ meanings NOTIFY changed)
     Q_PROPERTY(QString lemma READ lemma NOTIFY changed)
     Q_PROPERTY(QString partOfSpeech READ partOfSpeech NOTIFY changed)
+    Q_PROPERTY(QVariantList parts READ parts NOTIFY changed)
     Q_PROPERTY(QString contextNote READ contextNote NOTIFY changed)
     Q_PROPERTY(QString formNote READ formNote NOTIFY changed)
     Q_PROPERTY(QVariantList otherSenses READ otherSenses NOTIFY changed)
@@ -37,6 +38,7 @@ public:
     QStringList meanings() const { return definitions; }
     QString lemma() const { return baseWord; }
     QString partOfSpeech() const { return grammaticalCategory; }
+    QVariantList parts() const { return glossParts; }
     QString contextNote() const { return usageNote; }
     QString formNote() const { return wordFormNote; }
     QVariantList otherSenses() const { return alternativeSenses; }
@@ -61,12 +63,19 @@ private:
     struct CachedLine {
         QMap<QString, QVariantMap> cards;
         QSet<QString> detailedWords;
+        bool batchFinished = false;
+        bool hasCard(const QString &word) const { return cards.value(word).contains("parts"); }
+        bool needsParts(const QString &word) const { return cards.contains(word) && !hasCard(word); }
+        bool needsRepair(const QString &word) const {
+            return !hasCard(word) && (batchFinished || cards.contains(word));
+        }
     };
     QString contextCacheKey(const QJsonObject &context, const QString &endpoint,
                             const QString &model, bool noKeyRequired) const;
     void observe(QNetworkReply *reply);
-    void consumeBatch();
-    void showSelectedCard();
+    void consumeBatch(bool singleWord);
+    void showSelectedCard(bool allowFallback = false);
+    void finishSelection();
     void abortDetails();
     void abortBatch();
     void clearCard();
@@ -78,7 +87,7 @@ private:
     QTimer requestStartTimer{this};
     QPointer<QNetworkReply> batchReply;
     WordBatch batch;
-    QString batchError;
+    QString batchError, batchWord;
 
     QMetaObject::Connection accountConnection;
     bool accountConnected = false;
@@ -90,6 +99,7 @@ private:
     QStringList definitions;
     QString baseWord;
     QString grammaticalCategory;
+    QVariantList glossParts;
     QString usageNote;
     QString wordFormNote;
     QVariantList alternativeSenses;

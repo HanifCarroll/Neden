@@ -20,6 +20,8 @@ CHECKS = [
     "subtitlePickersExcludeTheOtherSlotsTrack",
     "wordCardSeparatesSensesFormsAndUses",
     "singleClickShowsContextualWordCardWithoutChangingTheSidebar",
+    "wordCardShowsSuffixRowsDuringStreamingAndFromCache",
+    "sidebarShowsSuffixRowsAndKeepsAlignment",
     "followUpComposerGrowsWithoutMovingSendButton",
     "savingFlashcardShowsResultAndOpensCollection",
     "recentHistoryKeepsFinishedVideosAccessible",

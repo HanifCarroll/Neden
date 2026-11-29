@@ -7,6 +7,7 @@ TextArea {
     id: answer
     property var seekKeyHandler: null
     property string markdown: ""
+    property bool omitBreakdownEntries: false
     property bool scrolling: false
     property string activeReference: ""
     readonly property string breakdownText: ExplanationFormat.breakdown(markdown, activeReference)
@@ -23,7 +24,7 @@ TextArea {
     selectByMouse: true
     wrapMode: TextEdit.Wrap
     textFormat: TextEdit.RichText
-    text: ExplanationFormat.render(markdown, Theme.ink)
+    text: ExplanationFormat.render(markdown, Theme.ink, omitBreakdownEntries)
     color: Theme.ink
     selectionColor: Theme.accent
     font.pixelSize: Theme.body

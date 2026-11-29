@@ -23,7 +23,9 @@ public:
 class HistoryServer : public QTcpServer {
 public:
     QList<QByteArray> responses;
+    QByteArray lastRequestBody;
     int requests = 0;
+    int holdRequest = 0;
     HistoryServer() {
         if (!listen(QHostAddress::LocalHost))
             qFatal("Cannot start lookup history fixture");
@@ -33,10 +35,20 @@ public:
             connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
                 auto request = socket->property("request").toByteArray() + socket->readAll();
                 socket->setProperty("request", request);
-                if (!request.contains("\r\n\r\n") || socket->property("sent").toBool())
+                const auto boundary = request.indexOf("\r\n\r\n");
+                if (boundary < 0 || socket->property("sent").toBool())
                     return;
+                qsizetype length = 0;
+                for (const auto &line : request.left(boundary).split('\n')) {
+                    if (line.toLower().startsWith("content-length:"))
+                        length = line.mid(line.indexOf(':') + 1).trimmed().toLongLong();
+                }
+                if (request.size() < boundary + 4 + length)
+                    return;
+                lastRequestBody = request.mid(boundary + 4, length);
                 socket->setProperty("sent", true);
-                ++requests;
+                if (++requests == holdRequest)
+                    return;
                 const auto body = responses.isEmpty() ? QByteArray("{}") : responses.takeFirst();
                 socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
                               QByteArray::number(body.size()) + "\r\n\r\n" + body);
@@ -115,10 +127,15 @@ private slots:
     void structuredLineResultsContainTranslationAndMarkdownBreakdown() {
         QTemporaryDir directory;
         HistoryServer server;
+        const QJsonObject entry{{"word", "gazetedir"},
+                                {"text", "it is a newspaper"},
+                                {"parts", QJsonArray{QJsonArray{"gazete", "newspaper", "stem"},
+                                                     QJsonArray{"dir", "is", "suffix"}}}};
         const QJsonObject response{
-            {"translation", "A light."},
-            {"breakdown", QJsonArray{QJsonObject{{"word", "ışık"}, {"text", "light; a noun"}}}},
-            {"alignment", QJsonArray{QJsonObject{{"text", "A light."}, {"source", QJsonArray{"ışık"}}}}}};
+            {"translation", "It is a newspaper."},
+            {"breakdown", QJsonArray{entry}},
+            {"alignment",
+             QJsonArray{QJsonObject{{"text", "newspaper"}, {"source", QJsonArray{"gazetedir"}}}}}};
         server.responses = {
             HistoryServer::stream(QString::fromUtf8(QJsonDocument(response).toJson(QJsonDocument::Compact)))};
         StudyServices study(directory.path(), [](const QString &) { return QByteArray(); });
@@ -127,11 +144,11 @@ private slots:
             study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}}));
         HistoryPlayback playback;
         SubtitleTimeline timeline;
-        timeline.replacePrimary({{0, 4000, "Bir ışık", {}}});
+        timeline.replacePrimary({{0, 4000, "O yeni gazetedir.", {}}});
         StudyInteraction interaction(playback, timeline);
         interaction.setServices(&study);
         interaction.setMedia(directory.filePath("fixture.webm"));
-        interaction.select("ışık");
+        interaction.select("gazetedir");
         interaction.commitSelection();
         QTRY_COMPARE(study.explanation()->state(), QString("complete"));
         study.history()->flush();
@@ -142,18 +159,21 @@ private slots:
         QVERIFY(file.atEnd());
         QCOMPARE(event.value("id"), gesture.value("id"));
         QCOMPARE(event.value("kind").toString(), QString("line"));
-        QCOMPARE(event.value("selection").toString(), QString("ışık"));
+        QCOMPARE(event.value("selection").toString(), QString("gazetedir"));
         const auto result = event.value("result").toObject();
-        QCOMPARE(result.value("translation").toString(), QString("A light."));
-        QVERIFY(result.value("breakdown").toString().contains("**ışık**"));
-        QVERIFY(!result.value("breakdown").toString().contains("A light."));
+        QCOMPARE(result.value("translation").toString(), QString("It is a newspaper."));
+        QVERIFY(result.value("breakdown").toString().contains("**gazetedir**"));
+        QVERIFY(result.value("breakdown").toString().contains("gazete (newspaper); dir (is)"));
+        QVERIFY(!result.value("breakdown").toString().contains("It is a newspaper."));
         QVERIFY(!study.explanation()->context().contains("historyCueText"));
     }
     void studyGesturesLogAllKindsWithFrozenContextAndCachedWords() {
         QTemporaryDir directory;
         HistoryServer server;
-        const QJsonArray words{QJsonObject{{"word", "Bir"}, {"partOfSpeech", "determiner"}, {"meaning", "a"}},
-                               QJsonObject{{"word", "ışık"}, {"partOfSpeech", "noun"}, {"meaning", "light"}}};
+        const QJsonArray words{
+            QJsonObject{{"word", "Bir"}, {"partOfSpeech", "determiner"}, {"meaning", "a"}, {"parts", QJsonArray{}}},
+            QJsonObject{{"word", "ışık"}, {"partOfSpeech", "noun"}, {"meaning", "light"},
+                        {"parts", QJsonArray{QJsonArray{"ışık", "light", "stem"}, QJsonArray{"lar", "plural", "suffix"}}}}};
         const QJsonObject details{
             {"meaning", "light"}, {"lemma", "ışık"}, {"explanation", "A light."}, {"formNote", ""}};
         server.responses = {
@@ -235,6 +255,7 @@ private slots:
             const auto result = record.value("result").toObject();
             if (kind == "word") {
                 QCOMPARE(result.value("word"), record.value("selection"));
+                QVERIFY(!result.contains("parts")); // Neither empty nor invalid arrays belong in Tekrar.
                 QCOMPARE(result.value("meaning").toString(),
                          record.value("selection") == "Bir" ? QString("a") : QString("light"));
             } else if (kind == "followup") {
@@ -248,6 +269,77 @@ private slots:
         QCOMPARE(kinds.value("followup"), 1);
         QCOMPARE(kinds.value("save"), 1);
     }
+    void incompleteWordRepairKeepsTheKnownMeaning_data() {
+        QTest::addColumn<bool>("switchWords");
+        QTest::newRow("failed repair") << false;
+        QTest::newRow("switch during repair") << true;
+    }
+    void incompleteWordRepairKeepsTheKnownMeaning() {
+        QFETCH(bool, switchWords);
+        QTemporaryDir directory;
+        HistoryServer server;
+        server.responses = {HistoryServer::stream(R"({"entries":[
+            {"word":"O","partOfSpeech":"pronoun","meaning":"it","parts":[]},
+            {"word":"gazetedir","partOfSpeech":"noun","meaning":"it is a newspaper"}]})")};
+        if (switchWords)
+            server.holdRequest = 2;
+        else
+            server.responses.append("data: {\"error\":{}}\n\n");
+        server.responses.append(HistoryServer::stream(R"({"entries":[
+            {"word":"gazetedir","partOfSpeech":"noun","meaning":"it is a newspaper",
+             "parts":[["gazete","newspaper","stem"],["dir","is","suffix"]]}]})"));
+        StudyServices study(directory.path(), [](const QString &) { return QByteArray(); });
+        QVERIFY(study.settings()->configure(server.origin(), "fixture", "https://example.org/%s", false));
+        QVERIFY(study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}}));
+        HistoryPlayback playback;
+        SubtitleTimeline timeline;
+        const QString cue = "O gazetedir.";
+        timeline.replacePrimary({{0, 4000, cue, {}}});
+        StudyInteraction interaction(playback, timeline);
+        interaction.setServices(&study);
+        interaction.setMedia(directory.filePath("fixture.webm"));
+        interaction.lookupWordAt(cue, 0);
+        QTRY_COMPARE(study.words()->state(), QString("complete"));
+        interaction.lookupWordAt(cue, 3);
+        QTRY_COMPARE(server.requests, 2);
+        if (switchWords) {
+            QCOMPARE(study.words()->state(), QString("loading"));
+            interaction.lookupWordAt(cue, 0);
+            QCOMPARE(study.words()->state(), QString("complete"));
+        } else {
+            QTRY_COMPARE_WITH_TIMEOUT(study.words()->state(), QString("complete"), 1500);
+            QCOMPARE(study.words()->meanings(), QStringList{"it is a newspaper"});
+            QVERIFY(study.words()->parts().isEmpty());
+        }
+
+        study.history()->flush();
+        QFile history(directory.filePath("lookups.jsonl"));
+        QVERIFY(history.open(QIODevice::ReadOnly));
+        QJsonObject result;
+        while (!history.atEnd()) {
+            const auto event = QJsonDocument::fromJson(history.readLine()).object();
+            if (event.value("selection") == "gazetedir" && event.contains("result"))
+                result = event.value("result").toObject();
+        }
+        QCOMPARE(result.value("meaning").toString(), QString("it is a newspaper"));
+        QVERIFY(!result.contains("parts"));
+        interaction.lookupWordAt(cue, 3);
+        QTRY_COMPARE_WITH_TIMEOUT(server.requests, 3, 1500);
+        const auto request = QJsonDocument::fromJson(server.lastRequestBody).object();
+        const auto content = request.value("messages").toArray().last().toObject().value("content").toString();
+        const auto payload = QJsonDocument::fromJson(content.toUtf8()).object();
+        QCOMPARE(payload.value("words").toArray(), QJsonArray{"gazetedir"});
+        QTRY_COMPARE(study.words()->state(), QString("complete"));
+        QCOMPARE(study.words()->meanings(), QStringList{"it is a newspaper"});
+        QCOMPARE(study.words()->parts().size(), 2);
+        interaction.lookupWordAt(cue, 0); // The provider's explicit empty array is still a cache hit.
+        QCOMPARE(study.words()->state(), QString("complete"));
+        QVERIFY(study.words()->parts().isEmpty());
+        interaction.lookupWordAt(cue, 3);
+        QCOMPARE(study.words()->parts().size(), 2);
+        QCOMPARE(server.requests, 3);
+    }
+
     void allKindsTruncateLineBreakdownAndOmitUnavailableContext() {
         QTemporaryDir directory;
         ProfileStore profile(directory.path());

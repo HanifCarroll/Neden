@@ -31,6 +31,51 @@ private slots:
         document.setHtml(html);
         QVERIFY(document.toPlainText().contains("Good luck! Good luck!"));
     }
+    void savedExplanationsKeepSuffixMeaningsAndUsageNotes() {
+        const QString json = R"({"translation":"It is a newspaper.","breakdown":[
+            {"word":"gazetedir","text":"it is a newspaper","parts":[["gazete","newspaper","stem"],["dir","is","suffix"]],"note":"The speaker sounds certain."},
+            {"word":"Ben","text":"I"},
+            {"word":"okumadıysam","text":"if I didn\u0027t read it","parts":[["oku","read","stem"],["du","past","suffix"]]}
+        ],"alignment":[{"text":"newspaper","source":["gazetedir"]}]})";
+        QVERIFY(ExplanationResponse::isComplete(json));
+        const auto markdown = ExplanationResponse::markdown(json, false);
+        QVERIFY(markdown.contains("gazete (newspaper); dir (is)"));
+        QVERIFY(markdown.contains("The speaker sounds certain."));
+        QVERIFY(markdown.contains("- **Ben** — I\n"));
+        QVERIFY(markdown.contains("- **okumadıysam** — if I didn't read it\n"));
+        QVERIFY(!markdown.contains("du (past)"));
+        QVERIFY(!markdown.contains("neden-breakdown:"));
+        QVERIFY(
+            ExplanationFormat::breakdown(json, "neden-breakdown:gazetedir").contains("it is a newspaper"));
+    }
+
+    void structuredBreakdownRowsDoNotRemoveDashTranslation() {
+        const QString json = R"({"translation":"- Did you read it? - No.","breakdown":[
+            {"word":"okudun","text":"you read it","parts":[["oku","read","stem"],["du","past","suffix"],["n","you","suffix"]]}
+        ],"alignment":[{"text":"read","source":["okudun"]}]})";
+        QVERIFY(!ExplanationFormat::breakdownEntries(json).isEmpty());
+        const auto html = ExplanationFormat::render(json, Qt::blue, true);
+        QTextDocument document;
+        document.setHtml(html);
+        const auto visible = document.toPlainText();
+        QVERIFY(visible.contains("Did you read it? - No."));
+        QVERIFY(visible.contains("Breakdown"));
+        QVERIFY(!visible.contains("okudun"));
+        QVERIFY(html.contains("href=\"neden-breakdown:okudun\""));
+    }
+
+    void breakdownKeepsSoftenedKWithItsSuffix() {
+        const QString json = R"({"breakdown":[{"word":"söylediğinde","text":"when you said it",
+            "parts":[["söyle","say","stem"],{"text":"di","meaning":"relative","kind":"suffix"},
+            {"text":"ğ","meaning":"link","kind":"link"},["in","your","suffix"],["de","when","suffix"]]}]})";
+        const auto entries = ExplanationResponse::breakdownEntries(json);
+        QCOMPARE(entries.size(), 1);
+        const auto parts = entries.first().toMap().value("parts").toList();
+        QCOMPARE(parts.size(), 4);
+        const QVariantMap suffix{{"text", "diğ"}, {"meaning", "relative"}, {"kind", "suffix"}};
+        QCOMPARE(parts.at(1).toMap(), suffix);
+    }
+
     void structuredTextEscapesMarkupAndKeepsInvalidMappingsReadable() {
         const QString json =
             "{\"translation\":\"A [word] <image>\",\"breakdown\":[{\"word\":\"mot\",\"text\":\"A \\\"word\\\" with a brace } and ["
