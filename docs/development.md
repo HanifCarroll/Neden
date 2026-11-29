@@ -32,6 +32,12 @@ Subtitle files, model output, WebView messages, and reference code are untrusted
 
 Window/media, conversation, and request ownership reject stale callbacks. Stop, Hide/Resume, new selections, track changes, and teardown have distinct semantics, including observer/timer cleanup and native subtitle restoration where the host supports them. Required context is not silently discarded. Failed, incomplete, and completed turns remain distinguishable. The specification defines the explicitly enabled fallback behavior; retries and provider changes follow that contract rather than introducing undisclosed billable requests.
 
+## Atlas desktop map
+
+From the root of a Neden checkout on the Atlas Mac, run `atlas/capture.sh --out /tmp/neden-shots` for the full map, or add `--only playing-subtitles,word-lookup` to save just those states. The capture builds the opt-in `NedenNativeChecks` target under `build/atlas`, uses synthetic local media and loopback study responses, and writes 1280 × 756 PNGs and `result.json`. It does not patch the app, launch a provider sign-in, or install Neden.
+
+`ATLAS_ENV_DIR` defaults to the main checkout. It must contain the reviewed `.cache/playback-frameworks` and the pinned `qtkeychain.source` and `ffmpeg-macos.source` archives under `.cache/release-sources/macos/archives`. The capture uses these local dependencies without downloading anything. Keep capture output outside the tracked tree. Run `python3 -m unittest discover -s scripts -p 'test_atlas.py'` for the manifest/recipe checks without building the player.
+
 ## Verification
 
 [Property and fuzz testing](desktop/GENERATED_TESTING.md) describes generated subtitle,
