@@ -17,6 +17,15 @@ QString fold(QString text, bool turkic) {
 }
 
 bool listsSuffixVariants(const QString &meaning, QString spelling, bool suffix) {
+    // Two marked forms are enough even when punctuation breaks the list grammar below.
+    static const QRegularExpression markedForm(
+        R"((?<![\p{L}\p{M}])(?:\p{Pd}\p{L}[\p{L}\p{M}]*\p{Pd}?|\p{L}[\p{L}\p{M}]*\p{Pd})(?![\p{L}\p{M}]))");
+    auto markedForms = markedForm.globalMatch(meaning);
+    if (markedForms.hasNext()) {
+        markedForms.next();
+        if (markedForms.hasNext()) return true;
+    }
+
     static const auto formPattern = QStringLiteral(R"((?:\(\s*)?\p{Pd}?\p{L}[\p{L}\p{M}]*\p{Pd}?(?:\s*\))?)");
     static const QRegularExpression separator(R"(\s*/\s*|\s*,\s*(?:or\s+)?|\s+or\s+)",
                                               QRegularExpression::CaseInsensitiveOption);

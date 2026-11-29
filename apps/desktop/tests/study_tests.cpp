@@ -477,13 +477,17 @@ private slots:
             << QString("okuma")
             << QByteArray("[[\"oku\",\"read\",\"stem\"],[\"ma\",\"not (-ma/-me)\",\"suffix\"]]")
             << QStringList{};
-        for (const auto *meaning : {"not (-ma, -me)", "not (-ma or -me)", "-ma or -me", "me-, mı-",
+        for (const auto *meaning : {"not (-ma, -me)", "not ('-ma', '-me')", "not (\"-ma\"/\"-me\")",
+                                    "not -ma -me", "not (-ma or -me)", "-ma or -me", "me-, mı-",
                                     "ma, me", "ma or me"}) {
-            QTest::newRow(meaning)
-                << QString("okuma")
-                << (QByteArray("[[\"oku\",\"read\",\"stem\"],[\"ma\",\"") + meaning + "\",\"suffix\"]]")
-                << QStringList{};
+            const QJsonArray parts{QJsonArray{"oku", "read", "stem"}, QJsonArray{"ma", meaning, "suffix"}};
+            QTest::newRow(meaning) << QString("okuma") << QJsonDocument(parts).toJson(QJsonDocument::Compact)
+                                   << QStringList{};
         }
+        QTest::newRow("meaning contains a hyphenated word")
+            << QString("okudu")
+            << QByteArray(R"([["oku","read","stem"],["du","past-tense marker","suffix"]])")
+            << QStringList{"oku", "du"};
         QTest::newRow("meaning lists bare variants")
             << QString("okuma")
             << QByteArray(R"([["oku","read","stem"],["ma","ma/me","suffix"]])")
