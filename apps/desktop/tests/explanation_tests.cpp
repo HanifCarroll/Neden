@@ -31,18 +31,18 @@ class ExplanationTests : public QObject {
         }
     }
 
-    static void compareGlossParts(const QVariantList &result, const QJsonValue &expected) {
-        if (expected.isNull()) {
-            QVERIFY(result.isEmpty());
-            return;
-        }
-        QJsonArray actual;
-        for (const auto &part : result) {
+    static QJsonArray glossTriples(const QVariantList &parts) {
+        QJsonArray triples;
+        for (const auto &part : parts) {
             const auto fields = part.toMap();
-            actual.append(QJsonArray{fields.value("text").toString(), fields.value("meaning").toString(),
-                                     fields.value("kind").toString()});
+            triples.append(QJsonArray{fields.value("text").toString(), fields.value("meaning").toString(),
+                                      fields.value("kind").toString()});
         }
-        QCOMPARE(actual, expected.toArray());
+        return triples;
+    }
+
+    static void compareGlossParts(const QVariantList &result, const QJsonValue &expected) {
+        QCOMPARE(glossTriples(result), expected.toArray());
     }
 
     static void replayBreakdown(const char *inputKey, const char *outputKey, bool stream) {
@@ -86,6 +86,29 @@ private slots:
     void replayStreamingBreakdowns() {
         replayBreakdown("NEDEN_BREAKDOWN_STREAM_IN", "NEDEN_BREAKDOWN_STREAM_OUT", true);
     }
+    void replayGlossParts() {
+        const auto inputPath = qEnvironmentVariable("NEDEN_GLOSS_REPLAY_IN");
+        const auto outputPath = qEnvironmentVariable("NEDEN_GLOSS_REPLAY_OUT");
+        if (inputPath.isEmpty() || outputPath.isEmpty())
+            QSKIP("Opt-in replay of local suffix glosses.");
+        QFile input(inputPath);
+        QSaveFile output(outputPath);
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        QVERIFY(output.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+        while (!input.atEnd()) {
+            const auto record = QJsonDocument::fromJson(input.readLine()).object();
+            QVERIFY(record.contains("id") && record.value("word").isString());
+            const auto rows =
+                glossTriples(GlossParts::displayed(record.value("word").toString(), record.value("parts")));
+            const QJsonObject result{{"id", record.value("id")},
+                                     {"rows", rows.isEmpty() ? QJsonValue{} : QJsonValue(rows)}};
+            const auto line = QJsonDocument(result).toJson(QJsonDocument::Compact) + '\n';
+            QCOMPARE(output.write(line), line.size());
+        }
+        QVERIFY(input.error() == QFileDevice::NoError);
+        QVERIFY(output.commit());
+    }
     void deepSeekGlossParts_data() {
         loadGlossParts(QFINDTESTDATA("fixtures/deepseek-gloss-parts.json"), 288);
     }
@@ -103,28 +126,59 @@ private slots:
         compareGlossParts(GlossParts::validated(word, parts), expected);
     }
 
-    void sameMeaningGlossPieces_data() {
+    void suffixShapes_data() {
         QTest::addColumn<QString>("word");
         QTest::addColumn<QByteArray>("parts");
         QTest::addColumn<QByteArray>("expected");
-        QTest::newRow("merge case folded and simplified meanings")
-            << QString("kızım")
-            << QByteArray(R"([["kız","girl","stem"],["ı","my","suffix"],["m"," MY ","suffix"]])")
-            << QByteArray(R"([["kız","girl","stem"],["ım","my","suffix"]])");
-        QTest::newRow("merged stem has no suffix")
-            << QString("değil") << QByteArray(R"([["değ","not","stem"],["il","not","suffix"]])")
-            << QByteArray("[]");
-        const QByteArray withLink =
+        const auto row = [](const char *label, const char *word, const char *parts,
+                            const char *expected = "[]") {
+            QTest::newRow(label) << QString::fromUtf8(word) << QByteArray(parts) << QByteArray(expected);
+        };
+        row("frozen interjection", "Vallahi", R"([["Vallah","by God","stem"],["i","emphasis","suffix"]])");
+        row("frozen compound", "Hiçbir", R"([["Hiç","none","stem"],["bir","one","suffix"]])");
+        row("frozen negative", "değil", R"([["değ","not","stem"],["il","ending","suffix"]])");
+        row("join stems and keep the first meaning", "Anneannemi",
+            R"([["Anne","grandmother","stem"],["anne","Grandmother","stem"],["m","my","suffix"],["i","object","suffix"]])",
+            R"([["Anneanne","grandmother","stem"],["m","my","suffix"],["i","object","suffix"]])");
+        row("join one shape and keep the second meaning", "kızım",
+            R"([["kız","girl","stem"],["ı","my own","suffix"],["m"," MY  OWN ","suffix"]])",
+            R"([["kız","girl","stem"],["ım","MY OWN","suffix"]])");
+        row("join vowel with shared meaning", "umudumuzu",
+            R"([["umut","hope","stem"],["u","my/our","suffix"],["muz","our","suffix"],["u","object","suffix"]])",
+            R"([["umud","hope","stem"],["umuz","our","suffix"],["u","object","suffix"]])");
+        row("joined suffix can join again", "kitabımız",
+            R"([["kitap","book","stem"],["ı","our","suffix"],["m","our","suffix"],["ız","our","suffix"]])",
+            R"([["kitab","book","stem"],["ımız","our","suffix"]])");
+        row("stop word does not join", "kızım",
+            R"([["kız","girl","stem"],["ı","for me","suffix"],["m","for us","suffix"]])",
+            R"([["kız","girl","stem"],["ı","for me","suffix"],["m","for us","suffix"]])");
+        row("two past endings with one meaning", "gelmişti",
+            R"([["gel","come","stem"],["miş","past","suffix"],["ti","past","suffix"]])");
+        row("aorist and while", "çıkarken",
+            R"([["çık","go out","stem"],["ar","while","suffix"],["ken","while","suffix"]])");
+        row("progressive and high vowel", "dinliyorum",
+            R"([["dinle","listen","stem"],["iyor","progressive","suffix"],["u","progressive","suffix"],["m","I","suffix"]])");
+        row("stem and suffix with one meaning", "seviyor",
+            R"([["sev","love","stem"],["i","love","suffix"],["yor","progressive","suffix"]])");
+        row("fused conditional and person", "bitirirsek",
+            R"([["bitir","finish","stem"],["ir","aorist","suffix"],["sek","if we","suffix"]])");
+        row("fused person and negation", "gelmem", R"([["gel","come","stem"],["mem","I not","suffix"]])");
+        row("fused negation and present", "konuşmuyor",
+            R"json([["konuş","speak","stem"],["muyor","not (present)","suffix"]])json");
+        const auto future = R"([["dön","return","stem"],["e","will","suffix"],["cek","future","suffix"]])";
+        row("non-shape with one content word", "dönecek", future, future);
+        const auto withRole =
+            R"([["dön","return","stem"],["e","will","suffix"],["cek","the future ending","suffix"]])";
+        row("role words do not count", "dönecek", withRole, withRole);
+        const auto withLink =
             R"([["kız","girl","stem"],["ı","my","suffix"],["n","buffer","link"],["ı","my","suffix"]])";
-        QTest::newRow("link is a boundary") << QString("kızını") << withLink << withLink;
-        QTest::newRow("replacement link is still a boundary")
-            << QString("geleceğim")
-            << QByteArray(
-                   R"([["gel","come","stem"],["ecek","future","suffix"],["ğ","link","link"],["im","future","suffix"]])")
-            << QByteArray(R"([["gel","come","stem"],["eceğ","future","suffix"],["im","future","suffix"]])");
+        row("link is a boundary", "kızını", withLink, withLink);
+        row("replacement link still softens the suffix", "geleceğim",
+            R"([["gel","come","stem"],["ecek","future","suffix"],["ğ","link","link"],["im","I","suffix"]])",
+            R"([["gel","come","stem"],["eceğ","future","suffix"],["im","I","suffix"]])");
     }
 
-    void sameMeaningGlossPieces() {
+    void suffixShapes() {
         QFETCH(QString, word);
         QFETCH(QByteArray, parts);
         QFETCH(QByteArray, expected);

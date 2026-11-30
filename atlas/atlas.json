@@ -2848,7 +2848,7 @@
         },
         {
           "from": "word-lookup-loading",
-          "action": "Reads the contextual meaning and suffix glosses, with adjacent pieces of the same meaning joined",
+          "action": "Reads the contextual meaning and suffix glosses, with ı and m joined as ım (I)",
           "to": "word-lookup"
         },
         {

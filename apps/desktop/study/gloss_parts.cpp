@@ -2,6 +2,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSet>
 
 namespace {
 struct Part {
@@ -61,6 +62,95 @@ bool vowel(QChar letter) {
 
 bool highVowel(QChar letter) {
     return QStringView(u"ıiuü").contains(letter);
+}
+
+const QRegularExpression nonLetters(R"([^\p{L}]+)");
+
+QStringList contentWords(const QString &meaning) {
+    static const QSet<QString> stopWords{"the", "a", "an", "of", "to", "in", "at", "on", "for", "and", "or"};
+    auto words = meaning.toCaseFolded().split(nonLetters, Qt::SkipEmptyParts);
+    words.removeIf([](const QString &word) { return stopWords.contains(word); });
+    return words;
+}
+
+bool sameMeaning(const Part &first, const Part &second) {
+    return first.meaning.toCaseFolded() == second.meaning.toCaseFolded();
+}
+
+bool suffixShape(const QString &folded) {
+    static const QRegularExpression pattern = [] {
+        auto shapes = QStringLiteral(R"(
+            m n k z r t ş
+            I A yI yA nI nA sI
+            Im In Iz ImIz InIz mIz nIz yIm yIn yIz yInIz sIn sInIz sInlAr lAr lArI
+            DA nDA DAn nDAn nIn lA ylA ki kü CA CI CIK lI sIz lIK DIr IK Iş yIş IcI yIcI ncI IncI
+            lAş lAn Al Il It Ir Ar şAr
+            mA mAz AmA yAmA Abil yAbil Iyor yor AcAK yAcAK mIş ymIş DI yDI sA ysA ken yken mAlI
+            AyIm yAyIm AlIm yAlIm lIm Ip yIp ArAK yArAK IncA yIncA DIK An yAn mAK AsI yAsI
+            mAdAn mAksIzIn DIKçA AlI yAlI mI
+        )")
+                          .simplified();
+        shapes.replace(u'A', "[ae]")
+            .replace(u'I', "[ıiuü]")
+            .replace(u'D', "[dt]")
+            .replace(u'C', "[cç]")
+            .replace(u'K', "[kğ]")
+            .replace(u' ', u'|');
+        return QRegularExpression(QStringLiteral("\\A(?:") + shapes + ")\\z");
+    }();
+    return pattern.match(folded).hasMatch();
+}
+
+bool vowelSharesMeaning(const Part &first, const Part &second, bool turkic) {
+    if (first.text.size() != 1 || !vowel(fold(first.text, turkic).front()))
+        return false;
+    const auto nextWords = contentWords(second.meaning);
+    for (const auto &word : contentWords(first.meaning)) {
+        if (nextWords.contains(word))
+            return true;
+    }
+    return false;
+}
+
+QList<Part> joinGlossPieces(const QList<Part> &parts, bool turkic) {
+    QList<Part> joined;
+    for (const auto &part : parts) {
+        if (!joined.isEmpty()) {
+            auto &previous = joined.last();
+            if (previous.kind == "stem" && part.kind == "stem" && sameMeaning(previous, part)) {
+                previous.text += part.text;
+                continue;
+            }
+            if (previous.kind == "suffix" && part.kind == "suffix" &&
+                suffixShape(fold(previous.text + part.text, turkic)) &&
+                (sameMeaning(previous, part) || vowelSharesMeaning(previous, part, turkic))) {
+                previous.text += part.text;
+                previous.meaning = part.meaning;
+                continue;
+            }
+        }
+        joined.append(part);
+    }
+    return joined;
+}
+
+bool fusedSuffix(const Part &part, bool turkic) {
+    if (part.kind != "suffix")
+        return false;
+    const auto text = fold(part.text, turkic);
+    if (suffixShape(text))
+        return false;
+    static const QSet<QString> roles{"suffix",  "ending", "filler", "buffer",   "link",
+                                     "linking", "stem",   "root",   "morpheme", "connector"};
+    auto words = contentWords(part.meaning);
+    words.removeIf([](const QString &word) { return roles.contains(word); });
+    if (words.size() < 2)
+        return false;
+    for (qsizetype i = 1; i < text.size(); ++i) {
+        if (suffixShape(text.left(i)) && suffixShape(text.mid(i)))
+            return true;
+    }
+    return false;
 }
 
 QChar softened(QChar letter) {
@@ -123,7 +213,6 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
     static const QRegularExpression invalidPart(R"([^\p{L}\p{M}'’])");
     QList<Part> parsed;
     QString evidence = spelling;
-    bool previousWasLink = false;
     for (const auto &item : parts) {
         auto part = item.toArray();
         if (item.isObject()) {
@@ -147,7 +236,6 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
         }
 
         if ((kind != "stem" && kind != "suffix" && kind != "link") ||
-            listsSuffixVariants(meaning, text, kind == "suffix") ||
             (kind == "link" && (text.toUcs4().size() != 1 || !QChar::isLetter(text.toUcs4().first()))))
             return {};
         evidence += text;
@@ -156,18 +244,26 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
             const auto last = previous.back().toLower();
             if (last == u'k' || last == u'g') {
                 previous[previous.size() - 1] = u'ğ';
-                previousWasLink = true;
                 continue;
             }
         }
-        if (kind != "link" && !previousWasLink && !parsed.isEmpty() &&
-            (kind != "stem" || parsed.last().kind == "stem") &&
-            parsed.last().meaning.toCaseFolded() == meaning.toCaseFolded()) {
-            parsed.last().text += text;
-        } else {
-            parsed.append({text, meaning, kind});
-        }
-        previousWasLink = kind == "link";
+        parsed.append({text, meaning, kind});
+    }
+    const bool turkic = evidence.contains(u'İ') || evidence.contains(u'ı');
+    static const QSet<QString> frozen{"vallahi", "valla", "vallaha", "billahi", "hiçbir", "değil"};
+    if (frozen.contains(fold(QString(spelling).remove(nonLetters), turkic)))
+        return {};
+
+    parsed = joinGlossPieces(parsed, turkic);
+    for (qsizetype i = 1; i < parsed.size(); ++i) {
+        const auto &previous = parsed.at(i - 1);
+        const auto &part = parsed.at(i);
+        if (previous.kind != "link" && part.kind != "link" && sameMeaning(previous, part))
+            return {};
+    }
+    for (const auto &part : parsed) {
+        if (fusedSuffix(part, turkic))
+            return {};
     }
     if (parsed.size() < 2)
         return {};
@@ -192,7 +288,6 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
         return {};
 
     // Match suffixes from the end so dropping a stem vowel cannot shift their boundaries.
-    const bool turkic = evidence.contains(u'İ') || evidence.contains(u'ı');
     QStringList forms(parsed.size());
     QString next;
     auto end = spelling.size();
@@ -250,8 +345,9 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
     for (qsizetype i = 0; i < parsed.size(); ++i) {
         const auto &part = parsed.at(i);
         const auto &form = forms.at(i);
-        if (form.isEmpty() ||
-            (form != part.text && listsSuffixVariants(part.meaning, form, part.kind == "suffix")))
+        const bool suffix = part.kind == "suffix";
+        if (form.isEmpty() || listsSuffixVariants(part.meaning, part.text, suffix) ||
+            (form != part.text && listsSuffixVariants(part.meaning, form, suffix)))
             return {};
         result.append(QVariantMap{{"text", form}, {"meaning", part.meaning}, {"kind", part.kind}});
     }
