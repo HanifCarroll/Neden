@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QTextDocument>
 #include <QtTest>
 
@@ -44,7 +45,47 @@ class ExplanationTests : public QObject {
         QCOMPARE(actual, expected.toArray());
     }
 
+    static void replayBreakdown(const char *inputKey, const char *outputKey, bool stream) {
+        const auto inputPath = qEnvironmentVariable(inputKey);
+        const auto outputPath = qEnvironmentVariable(outputKey);
+        if (inputPath.isEmpty() || outputPath.isEmpty())
+            QSKIP("Opt-in replay of local Breakdown replies.");
+        QFile input(inputPath);
+        QSaveFile output(outputPath);
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        QVERIFY(output.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+        while (!input.atEnd()) {
+            const auto record = QJsonDocument::fromJson(input.readLine()).object();
+            QVERIFY(record.contains("id") && record.value("raw").isString());
+            const auto raw = record.value("raw").toString();
+            QJsonObject result{{"id", record.value("id")}};
+            if (stream) {
+                QJsonArray prefixes;
+                for (qsizetype length = 1; length <= raw.size(); ++length) {
+                    QJsonArray words;
+                    for (const auto &entry : ExplanationResponse::breakdownItems(raw.left(length)))
+                        words.append(entry.toObject().value("word").toString());
+                    prefixes.append(words);
+                }
+                result.insert("prefixes", prefixes);
+            } else {
+                result.insert("breakdown", ExplanationResponse::breakdownItems(raw));
+            }
+            const auto line = QJsonDocument(result).toJson(QJsonDocument::Compact) + '\n';
+            QCOMPARE(output.write(line), line.size());
+        }
+        QVERIFY(input.error() == QFileDevice::NoError);
+        QVERIFY(output.commit());
+    }
+
 private slots:
+    void replayFullBreakdowns() {
+        replayBreakdown("NEDEN_BREAKDOWN_REPLAY_IN", "NEDEN_BREAKDOWN_REPLAY_OUT", false);
+    }
+    void replayStreamingBreakdowns() {
+        replayBreakdown("NEDEN_BREAKDOWN_STREAM_IN", "NEDEN_BREAKDOWN_STREAM_OUT", true);
+    }
     void deepSeekGlossParts_data() {
         loadGlossParts(QFINDTESTDATA("fixtures/deepseek-gloss-parts.json"), 288);
     }
@@ -60,6 +101,35 @@ private slots:
         QFETCH(QJsonValue, parts);
         QFETCH(QJsonValue, expected);
         compareGlossParts(GlossParts::validated(word, parts), expected);
+    }
+
+    void sameMeaningGlossPieces_data() {
+        QTest::addColumn<QString>("word");
+        QTest::addColumn<QByteArray>("parts");
+        QTest::addColumn<QByteArray>("expected");
+        QTest::newRow("merge case folded and simplified meanings")
+            << QString("kızım")
+            << QByteArray(R"([["kız","girl","stem"],["ı","my","suffix"],["m"," MY ","suffix"]])")
+            << QByteArray(R"([["kız","girl","stem"],["ım","my","suffix"]])");
+        QTest::newRow("merged stem has no suffix")
+            << QString("değil") << QByteArray(R"([["değ","not","stem"],["il","not","suffix"]])")
+            << QByteArray("[]");
+        const QByteArray withLink =
+            R"([["kız","girl","stem"],["ı","my","suffix"],["n","buffer","link"],["ı","my","suffix"]])";
+        QTest::newRow("link is a boundary") << QString("kızını") << withLink << withLink;
+        QTest::newRow("replacement link is still a boundary")
+            << QString("geleceğim")
+            << QByteArray(
+                   R"([["gel","come","stem"],["ecek","future","suffix"],["ğ","link","link"],["im","future","suffix"]])")
+            << QByteArray(R"([["gel","come","stem"],["eceğ","future","suffix"],["im","future","suffix"]])");
+    }
+
+    void sameMeaningGlossPieces() {
+        QFETCH(QString, word);
+        QFETCH(QByteArray, parts);
+        QFETCH(QByteArray, expected);
+        compareGlossParts(GlossParts::validated(word, QJsonDocument::fromJson(parts).array()),
+                          QJsonDocument::fromJson(expected).array());
     }
 
     void invalidGlossParts_data() {
@@ -118,6 +188,10 @@ private slots:
             << QString("{\"word\":\"hadi\",\"text\":\"go on\",\"parts\":[],\"note\":\"like 'come on'.}");
         QTest::newRow("stray bracket")
             << QString("{\"word\":\"hadi\",\"text\":\"go on\",\"parts\":[],\"note\":\"a firm threat.\"]}");
+        QTest::newRow("broken entry with nested part objects")
+            << QString("{\"word\":\"hadi\",\"text\":\"go on\",\"note\":\"unfinished.,\"parts\":["
+                       "{\"word\":\"ha\",\"text\":\"go\",\"kind\":\"stem\"},"
+                       "{\"word\":\"di\",\"text\":\"on\",\"kind\":\"suffix\"}]}");
     }
 
     void brokenBreakdownKeepsWholeEntries() {
@@ -183,6 +257,52 @@ private slots:
                                (cut >= opening.size() + first.size() + separator.size() + second.size());
             QCOMPARE(ExplanationResponse::breakdownEntries(reply.left(cut)), whole.mid(0, count));
         }
+    }
+
+    void streamingPartObjectsNeverBecomeEntries() {
+        const QString opening = "{\"breakdown\":[";
+        const QString first = "{\"word\":\"evde\",\"text\":\"at home\"}";
+        const QString second = "{\"word\":\"bahçede\",\"text\":\"in the garden\",\"parts\":["
+                               "{\"word\":\"bahçe\",\"text\":\"garden\",\"kind\":\"stem\"},"
+                               "{\"word\":\"de\",\"text\":\"in\",\"kind\":\"suffix\"}]}";
+        const auto reply = opening + first + ',' + second + "],\"translation\":\"In the garden.\"}";
+        const auto whole = ExplanationResponse::breakdownItems(reply);
+        QCOMPARE(whole.size(), 2);
+        for (qsizetype cut = 1; cut <= reply.size(); ++cut) {
+            QJsonArray main;
+            if (cut >= opening.size() + first.size())
+                main.append(whole.at(0));
+            if (cut >= opening.size() + first.size() + 1 + second.size())
+                main.append(whole.at(1));
+            QCOMPARE(ExplanationResponse::breakdownItems(reply.left(cut)), main);
+        }
+    }
+
+    void closedBreakdownRecoversMissingCommasAndLaterFields() {
+        const QString opening = "{\"breakdown\":[";
+        const QString first = R"({"word":"evde","text":"at home"})";
+        const QString second = R"({"text":"in the garden","word":"bahçede"})";
+        const QString third = R"({"parts":[],"word":"biraz","text":"a little"})";
+        const QString ending = "],\"translation\":\"In the garden.\","
+                               "\"alignment\":[{\"text\":\"garden\",\"source\":[\"bahçede\"]}]}";
+        const auto valid = opening + first + ',' + second + ',' + third + ending;
+        const auto damaged = opening + first + second + '\n' + third + ending;
+        QCOMPARE(ExplanationResponse::breakdownItems(damaged), ExplanationResponse::breakdownItems(valid));
+        QCOMPARE(ExplanationResponse::markdown(damaged), ExplanationResponse::markdown(valid));
+        QVERIFY(ExplanationResponse::markdown(damaged).contains("neden-breakdown:"));
+        QVERIFY(!ExplanationResponse::isComplete(damaged));
+    }
+
+    void brokenBreakdownRecoversEntriesWithDifferentFirstKeys() {
+        const QString reply = "{\"breakdown\":[{\"word\":\"hadi\",\"text\":\"go on\",\"note\":\"unfinished.},"
+                              "{\"note\":\"At home.\",\"word\":\"evde\",\"text\":\"at home\"},"
+                              "{\"parts\":[],\"word\":\"bahçede\",\"text\":\"in the garden\"},"
+                              "{\"text\":\"a little\",\"word\":\"biraz\"},"
+                              "{\"word\":\"not an entry\",\"text\":\" \"}],\"alignment\":[]}";
+        QStringList words;
+        for (const auto &entry : ExplanationResponse::breakdownItems(reply))
+            words.append(entry.toObject().value("word").toString());
+        QCOMPARE(words, (QStringList{"evde", "bahçede", "biraz"}));
     }
 
     void structuredAnswersStreamWithoutShowingJsonAndPreserveText() {

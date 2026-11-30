@@ -26,6 +26,7 @@ public:
     QByteArray lastRequestBody;
     int requests = 0;
     int holdRequest = 0;
+    qsizetype firstResponsePrefix = 0;
     enum class Ending { Normal, LeaveOpen, Truncate };
     Ending firstResponseEnding = Ending::Normal;
     HistoryServer() {
@@ -63,18 +64,24 @@ public:
         respond(held);
         held.clear();
     }
+    void finishFirstResponse() {
+        QVERIFY(firstSocket);
+        firstSocket->write(firstTail);
+        firstSocket->disconnectFromHost();
+        firstSocket.clear();
+    }
     QJsonObject lastPayload() const {
         const auto messages = QJsonDocument::fromJson(lastRequestBody).object().value("messages").toArray();
         return QJsonDocument::fromJson(messages.at(1).toObject().value("content").toString().toUtf8())
             .object();
     }
-    static QByteArray stream(const QString &text) {
+    static QByteArray stream(const QString &text, bool finished = true) {
         return "data: " +
-               QJsonDocument(
-                   QJsonObject{{"choices", QJsonArray{QJsonObject{{"delta", QJsonObject{{"content", text}}},
-                                                                  {"finish_reason", "stop"}}}}})
+               QJsonDocument(QJsonObject{{"choices", QJsonArray{QJsonObject{
+                                                         {"delta", QJsonObject{{"content", text}}},
+                                                         {"finish_reason", finished ? "stop" : ""}}}}})
                    .toJson(QJsonDocument::Compact) +
-               "\n\ndata: [DONE]\n\n";
+               (finished ? "\n\ndata: [DONE]\n\n" : "\n\n");
     }
 
 private:
@@ -83,11 +90,19 @@ private:
         const auto ending = requests == 1 ? firstResponseEnding : Ending::Normal;
         const auto length = body.size() + (ending != Ending::Normal);
         socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
-                      QByteArray::number(length) + "\r\n\r\n" + body);
+                      QByteArray::number(length) + "\r\n\r\n");
+        if (requests == 1 && firstResponsePrefix > 0) {
+            firstSocket = socket;
+            firstTail = body.mid(firstResponsePrefix);
+            socket->write(body.left(firstResponsePrefix));
+            return;
+        }
+        socket->write(body);
         if (ending != Ending::LeaveOpen)
             socket->disconnectFromHost();
     }
-    QPointer<QTcpSocket> held;
+    QPointer<QTcpSocket> held, firstSocket;
+    QByteArray firstTail;
 };
 
 class LookupHistoryTests : public QObject {
@@ -409,7 +424,7 @@ private slots:
         HistoryServer server;
         const QString rejected = R"({"word":"Kafanı","partOfSpeech":"noun","meaning":"your head",
             "parts":[["Kafa","head","stem"],["n","your","suffix"],["ı","object","suffix"],["n","your","suffix"],["ı","object","suffix"]]})";
-        const QString valid = R"({"word":"Kafanı","partOfSpeech":"noun","meaning":"your head",
+        const QString valid = R"({"word":"Kafanı","partOfSpeech":"verb","meaning":"retry meaning",
             "parts":[["Kafa","head","stem"],["n","your","suffix"],["ı","object","suffix"]]})";
         const QString other =
             singleton ? QString() : R"(,{"word":"al","meaning":"take","partOfSpeech":"verb","parts":[]})";
@@ -439,7 +454,72 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(server.requests, 2);
         QCOMPARE(lookup.meanings(), QStringList{"your head"});
+        QCOMPARE(lookup.partOfSpeech(), QString("noun"));
         QCOMPARE(lookup.parts().size(), acceptRepair ? 3 : 0);
+    }
+
+    void rejectedWordRepairPreservesDetailsAndLookupRecord() {
+        QTemporaryDir directory;
+        HistoryServer server;
+        const auto first = HistoryServer::stream(
+            "{\"entries\":[{\"word\":\"Kafanı\",\"partOfSpeech\":\"noun\","
+            "\"meaning\":\"your "
+            "head\",\"parts\":[[\"Kafa\",\"head\",\"stem\"],[\"nı\",\"object\",\"suffix\"],"
+            "[\"nı\",\"object\",\"suffix\"]]}",
+            false);
+        const auto tail = HistoryServer::stream(
+            ",{\"word\":\"kaldır\",\"partOfSpeech\":\"verb\",\"meaning\":\"raise\",\"parts\":[]}]}");
+        server.firstResponsePrefix = first.size();
+        server.holdRequest = 2; // Details stays pending while the batch ends and the repair runs.
+        const auto repair = HistoryServer::stream(R"({"entries":[{"word":"Kafanı","meaning":"retry meaning",
+            "partOfSpeech":"verb","parts":[["Kafa","head","stem"],["n","your","suffix"],["ı","object","suffix"]]}]})");
+        const QString details = R"({"lemma":"kafa","partOfSpeech":"noun","meaning":"another meaning",
+            "explanation":"The listener is the possessor."})";
+        const QJsonArray choices{
+            QJsonObject{{"finish_reason", "stop"}, {"message", QJsonObject{{"content", details}}}}};
+        server.responses = {first + tail, repair, QJsonDocument(QJsonObject{{"choices", choices}}).toJson()};
+        StudyServices study(directory.path(), [](const QString &) { return QByteArray(); });
+        QVERIFY(study.settings()->configure(server.origin(), "fixture", "https://example.org/%s", false));
+        QVERIFY(
+            study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}}));
+        HistoryPlayback playback;
+        SubtitleTimeline timeline;
+        const QString cue = "Kafanı kaldır.";
+        timeline.replacePrimary({{0, 4000, cue, {}}});
+        StudyInteraction interaction(playback, timeline);
+        interaction.setServices(&study);
+        interaction.setMedia(directory.filePath("fixture.webm"));
+        interaction.lookupWordAt(cue, 2);
+        auto *lookup = study.words();
+        QTRY_COMPARE(lookup->meanings(), QStringList{"your head"});
+        QVERIFY(lookup->parts().isEmpty());
+        lookup->loadDetails();
+        QTRY_COMPARE(server.requests, 2);
+        QCOMPARE(lookup->detailsState(), QString("loading"));
+        server.finishFirstResponse();
+        QTRY_COMPARE(server.requests, 3);
+        QCOMPARE(server.lastPayload().value("words").toArray(), QJsonArray{"Kafanı"});
+        QTRY_COMPARE(lookup->parts().size(), 3);
+        QCOMPARE(lookup->detailsState(), QString("loading"));
+        server.release();
+        QTRY_COMPARE(lookup->detailsState(), QString("complete"));
+        QCOMPARE(lookup->contextNote(), QString("The listener is the possessor."));
+        QCOMPARE(lookup->word(), QString("Kafanı"));
+        QCOMPARE(lookup->meanings(), QStringList{"your head"});
+        QCOMPARE(lookup->partOfSpeech(), QString("noun"));
+        QCOMPARE(lookup->parts().size(), 3);
+        study.history()->flush();
+        QFile history(directory.filePath("lookups.jsonl"));
+        QVERIFY(history.open(QIODevice::ReadOnly));
+        QJsonObject result;
+        while (!history.atEnd()) {
+            const auto record = QJsonDocument::fromJson(history.readLine()).object();
+            if (record.value("kind") == "word" && record.contains("result"))
+                result = record.value("result").toObject();
+        }
+        QCOMPARE(result.value("meaning").toString(), QString("your head"));
+        QCOMPARE(result.value("partOfSpeech").toString(), QString("noun"));
+        QCOMPARE(result.value("parts").toArray().size(), 3);
     }
 
     void explanationRepairsRejectedGlosses_data() {
@@ -609,6 +689,38 @@ private slots:
         QCOMPARE(explanation->state(), QString("incomplete"));
         QCOMPARE(explanation->message(), message);
         QCOMPARE(completed.count(), 0);
+    }
+
+    void lunaAnswersNeverRepairThroughTheConfiguredProvider_data() {
+        QTest::addColumn<bool>("fallback");
+        QTest::newRow("Luna primary") << false;
+        QTest::newRow("Luna fallback") << true;
+    }
+
+    void lunaAnswersNeverRepairThroughTheConfiguredProvider() {
+        QFETCH(bool, fallback);
+        QTemporaryDir directory;
+        HistoryServer configured, luna;
+        if (fallback)
+            configured.holdRequest = 1;
+        const QString cue = "Kafanı kaldır.";
+        luna.responses = {HistoryServer::stream(R"({"translation":"Raise your head.","breakdown":[
+            {"word":"Kafanı","text":"your head","parts":[["Kafa","head","stem"],["nı","object","suffix"],["nı","object","suffix"]]}
+        ],"alignment":[{"text":"head","source":["Kafanı"]}]})")};
+        const auto credentials = [](const QString &) { return QByteArray("fixture-key"); };
+        StudyServices study(directory.path(), credentials);
+        QVERIFY(study.settings()->configure(configured.origin(), "fixture", "https://example.org/%s", false));
+        QVERIFY(study.settings()->configureLearning({{"primaryProvider", fallback ? "configured" : "luna"},
+                                                     {"fallbackEnabled", fallback},
+                                                     {"noKeyRequired", true}}));
+        ExplanationSession explanation(*study.settings(), credentials, nullptr, luna.origin());
+        explanation.setWordLookup(*study.words());
+        explanation.explainContext({{"selection", cue}, {"clickedSubtitle", cue}, {"sourceCue", cue}});
+        QTRY_COMPARE_WITH_TIMEOUT(explanation.state(), QString("complete"), 8000);
+        QVERIFY(explanation.answer().contains("Raise your head."));
+        QCOMPARE(luna.requests, 1);
+        QTest::qWait(100);
+        QCOMPARE(configured.requests, fallback ? 1 : 0);
     }
 
     void explanationRepairCapsItsSingleRequest() {

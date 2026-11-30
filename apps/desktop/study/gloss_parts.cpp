@@ -123,6 +123,7 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
     static const QRegularExpression invalidPart(R"([^\p{L}\p{M}'’])");
     QList<Part> parsed;
     QString evidence = spelling;
+    bool previousWasLink = false;
     for (const auto &item : parts) {
         auto part = item.toArray();
         if (item.isObject()) {
@@ -145,7 +146,8 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
                 return {};
         }
 
-        if (listsSuffixVariants(meaning, text, kind == "suffix") ||
+        if ((kind != "stem" && kind != "suffix" && kind != "link") ||
+            listsSuffixVariants(meaning, text, kind == "suffix") ||
             (kind == "link" && (text.toUcs4().size() != 1 || !QChar::isLetter(text.toUcs4().first()))))
             return {};
         evidence += text;
@@ -154,10 +156,18 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
             const auto last = previous.back().toLower();
             if (last == u'k' || last == u'g') {
                 previous[previous.size() - 1] = u'ğ';
+                previousWasLink = true;
                 continue;
             }
         }
-        parsed.append({text, meaning, kind});
+        if (kind != "link" && !previousWasLink && !parsed.isEmpty() &&
+            (kind != "stem" || parsed.last().kind == "stem") &&
+            parsed.last().meaning.toCaseFolded() == meaning.toCaseFolded()) {
+            parsed.last().text += text;
+        } else {
+            parsed.append({text, meaning, kind});
+        }
+        previousWasLink = kind == "link";
     }
     if (parsed.size() < 2)
         return {};

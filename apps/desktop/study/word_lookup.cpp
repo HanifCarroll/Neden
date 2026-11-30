@@ -178,8 +178,10 @@ void WordLookup::lookupContext(const QString &word, const QJsonObject &context, 
         if (subtitle.isEmpty() || !subtitle.contains(word) || subtitle.size() > 4000 || QJsonDocument(context).toJson().size() > 32000)
             throw std::runtime_error("This word needs a subtitle for context.");
         const auto key = contextCacheKey(context, endpoint, model, noKeyRequired);
-        abortDetails();
-        if (cacheKey != key || selectedWord != word) finishSelection();
+        if (cacheKey != key || selectedWord != word) {
+            abortDetails();
+            finishSelection();
+        }
         if (cacheKey != key) abortBatch();
         cacheKey = key;
         selectedContext = context;
@@ -254,12 +256,12 @@ void WordLookup::lookupContext(const QString &word, const QJsonObject &context, 
         });
         showSelectedCard();
     } catch (const std::exception &error) {
-        abortDetails();
         abortBatch();
         if (const auto *line = repairing ? cache.object(cacheKey) : nullptr; line && line->needsParts(word)) {
             showSelectedCard(true);
             return;
         }
+        abortDetails();
         clearCard();
         selectedWord = word;
         requestState = "failed";
@@ -283,6 +285,7 @@ void WordLookup::consumeBatch(bool singleWord, bool repairing) {
             for (auto entry = entries.begin(); entry != entries.end(); ++entry) {
                 if (line->hasCard(entry.key())) continue;
                 auto card = line->cards.value(entry.key());
+                const bool repairingRejected = repairing && line->rejectedPartsRetried.contains(entry.key());
                 if (entry->rejectedParts) {
                     line->rejectedPartsRetried.insert(entry.key(), repairing);
                     if (repairing && !card.isEmpty())
@@ -294,7 +297,10 @@ void WordLookup::consumeBatch(bool singleWord, bool repairing) {
                         continue;
                     card.insert("parts", QVariantList{});
                 }
-                card.insert(entry->card);
+                if (repairingRejected)
+                    card.insert("parts", entry->card.value("parts"));
+                else
+                    card.insert(entry->card);
                 line->cards.insert(entry.key(), card);
                 if (card.contains("parts")) emit cardReady(entry.key(), card);
             }

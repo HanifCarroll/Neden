@@ -220,7 +220,7 @@ void NativeUiChecks::captureAtlas() {
     configureStudyResponses(server);
     const auto verbParts =
         QJsonArray{QJsonArray{"dal", "get absorbed", "stem"}, QJsonArray{"mış", "inferred past", "suffix"},
-                   QJsonArray{"ım", "I", "suffix"}};
+                   QJsonArray{"ı", "I", "suffix"}, QJsonArray{"m", "I", "suffix"}};
     server.wordOverrides.insert(
         "dalmışım",
         QJsonObject{{"meaning", "I became absorbed"}, {"partOfSpeech", "verb"}, {"parts", verbParts}});

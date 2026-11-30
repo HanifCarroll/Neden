@@ -85,17 +85,20 @@ void ExplanationSession::launchConversation(bool fallback) {
     try {
         const bool useLunaFirst = settings.learningJson().value("primaryProvider").toString() == "luna";
         const bool luna = fallback ? !useLunaFirst : useLunaFirst;
+        const bool hosted = aiClient.usesHostedAccount();
         const QString endpoint = luna ? alternateEndpoint : settings.endpoint();
         const QString model = luna ? "gpt-6-luna" : settings.model();
+        const bool noKeyRequired = !luna && settings.learning().noKeyRequired;
         ChatRequest request;
         request.endpoint = endpoint;
         request.model = model;
         request.messages = conversation.messages();
         request.requireJsonResponse = conversation.turns().size() == 1;
         if (request.requireJsonResponse) request.maxTokens = 2500;
-        if (aiClient.usesHostedAccount()) request.hostedBody = conversation.hostedRequest();
-        request.noKeyRequired = !luna && settings.learning().noKeyRequired;
-        conversation.setProvider(aiClient.usesHostedAccount() ? "Neden Cloud" : model, fallback);
+        if (hosted)
+            request.hostedBody = conversation.hostedRequest();
+        request.noKeyRequired = noKeyRequired;
+        conversation.setProvider(hosted ? "Neden Cloud" : model, fallback);
 
         // 2. Bind chunks, completion and cancellation to this exact network reply.
         pendingEvents.clear();
@@ -105,7 +108,7 @@ void ExplanationSession::launchConversation(bool fallback) {
         auto *reply = aiClient.post(request);
         aiReply = reply;
         connect(reply, &QNetworkReply::readyRead, this, &ExplanationSession::consumeEvents);
-        connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        const auto finish = [this, reply, hosted, luna, endpoint, model, noKeyRequired] {
             if (aiReply != reply) {
                 reply->deleteLater();
                 return;
@@ -118,7 +121,8 @@ void ExplanationSession::launchConversation(bool fallback) {
             const bool responseEndedNormally = reply->error() == QNetworkReply::NoError && code == 200;
             if (!responseEndedNormally) {
                 requestState = answerText.isEmpty() ? "failed" : "incomplete";
-                statusText = hostedFailureMessage(reply, pendingEvents, networkFailureMessage(code, reply->error(), "Explanation failed"));
+                statusText = hostedFailureMessage(
+                    reply, pendingEvents, networkFailureMessage(code, reply->error(), "Explanation failed"));
             } else if (!stream.complete() || answerText.isEmpty() ||
                        (conversation.turns().size() == 1 && !ExplanationResponse::isComplete(answerText))) {
                 requestState = "incomplete";
@@ -129,21 +133,26 @@ void ExplanationSession::launchConversation(bool fallback) {
             }
             if (fallbackWaiting && answerText.trimmed().isEmpty() && requestState != "complete") {
                 requestState = "loading";
-                statusText =
-                    "The primary attempt ended without an answer. Waiting for the enabled 5-second fallback…";
+                statusText = "The primary attempt ended without an answer. Waiting for the enabled "
+                             "5-second fallback…";
             } else {
                 fallbackWaiting = false;
                 conversation.finish(requestState, requestState == "complete" ? QString() : statusText);
             }
             aiReply = nullptr;
             reply->deleteLater();
+            const bool sameProvider =
+                hosted == aiClient.usesHostedAccount() &&
+                (hosted || (!luna && endpoint == settings.endpoint() && model == settings.model() &&
+                            noKeyRequired == settings.learning().noKeyRequired));
             if (responseEndedNormally && (requestState == "complete" || requestState == "incomplete") &&
-                conversation.latest().question.isEmpty())
+                sameProvider && conversation.latest().question.isEmpty())
                 repairBreakdown();
             if (requestState == "complete")
                 emit responseCompleted(answerText);
             emit changed();
-        });
+        };
+        connect(reply, &QNetworkReply::finished, this, finish);
         QTimer::singleShot(120000, reply, [this, reply] {
             if (aiReply == reply) {
                 stop();
