@@ -1,4 +1,5 @@
 #include "word_lookup.h"
+#include "gloss_parts.h"
 #include "word_boundaries.h"
 #include "hosted_account.h"
 #include "network_error.h"
@@ -53,6 +54,23 @@ WordSpan wordSpanAt(const QString &text, int offset) {
 QString WordLookup::wordAt(const QString &text, int offset) {
     const auto span = wordSpanAt(text, offset);
     return text.mid(span.start, span.end - span.start);
+}
+
+QMap<QString, QString> WordLookup::glossWordsInCue(const QString &cue) {
+    QMap<QString, QString> words;
+    for (int position = 0; position < cue.size();) {
+        const auto span = wordSpanAt(cue, position);
+        if (span.end <= position) {
+            ++position;
+            continue;
+        }
+        const auto word = cue.mid(span.start, span.end - span.start);
+        const auto spelling = GlossParts::letterSpan(word);
+        if (word.size() <= 100 && !spelling.isEmpty())
+            words.insert(spelling, word);
+        position = span.end;
+    }
+    return words;
 }
 
 QVariantMap WordLookup::wordRangeAt(const QString &text, int offset) const {
@@ -143,6 +161,12 @@ QString WordLookup::contextCacheKey(const QJsonObject &context, const QString &e
         QJsonDocument(identity).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
 }
 
+QVariantList WordLookup::cachedGloss(const QString &word, const QJsonObject &context, const QString &endpoint,
+                                     const QString &model, bool noKeyRequired) const {
+    const auto *line = cache.object(contextCacheKey(context, endpoint, model, noKeyRequired));
+    return line ? line->cards.value(word).value("parts").toList() : QVariantList{};
+}
+
 void WordLookup::lookupContext(const QString &word, const QJsonObject &context, const QString &endpoint,
                                const QString &model, bool noKeyRequired, int requestDelayMs) {
     requestStartTimer.stop();
@@ -165,8 +189,11 @@ void WordLookup::lookupContext(const QString &word, const QJsonObject &context, 
         selectedWord = word;
         if (!cache.contains(key)) cache.insert(key, new CachedLine);
         if (!batchReply) batchError.clear();
+        auto *line = cache.object(key);
+        repairing = line->needsRepair(word);
         showSelectedCard();
-        if (requestState == "complete" || batchReply) return;
+        if ((requestState == "complete" && !repairing) || batchReply)
+            return;
         // Present the card now; only network work waits for gesture disambiguation.
         // Cancel, selection, or a different lookup also cancels this pending request.
         if (requestDelayMs > 0) {
@@ -177,8 +204,8 @@ void WordLookup::lookupContext(const QString &word, const QJsonObject &context, 
         // Match the same word boundaries used by clicking, including scripts
         // without spaces. Bound unusually long cues; a later click fills misses.
         QStringList words{word};
-        const auto *line = cache.object(key);
-        repairing = line->needsRepair(word);
+        if (repairing && line->rejectedPartsRetried.contains(word))
+            line->rejectedPartsRetried[word] = true;
         if (!repairing) {
             for (int position = 0; position < subtitle.size() && words.size() < 64;) {
                 const auto span = wordSpanAt(subtitle, position);
@@ -190,31 +217,19 @@ void WordLookup::lookupContext(const QString &word, const QJsonObject &context, 
                 } else ++position;
             }
         }
-        auto data = context;
-        data.insert("word", word);
-        data.insert("words", QJsonArray::fromStringList(words));
-        ChatRequest request;
-        request.endpoint = endpoint;
-        request.model = model;
-        request.messages = {QJsonObject{{"role", "system"}, {"content", WordBatch::prompt()}},
-            QJsonObject{{"role", "user"}, {"content", QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact))}}};
-        request.hostedBody = {{"operation", "word"}, {"word", word}, {"wordFormat", "line"},
-            {"words", QJsonArray::fromStringList(words)}, {"context", HostedAccount::languageContext(context)}};
-        request.requireJsonResponse = true;
-        request.noKeyRequired = noKeyRequired;
-        request.maxTokens = 6000;
-        request.responseLimitBytes = 256000;
         batch.reset(words);
         batchError.clear();
-        auto *networkReply = aiClient.post(request);
+        auto *networkReply =
+            aiClient.post(WordBatch::request(words, context, endpoint, model, noKeyRequired));
         batchReply = networkReply;
         const auto singleWord = words.size() == 1 ? word : QString{};
         batchWord = singleWord;
         connect(networkReply, &QNetworkReply::readyRead, this,
-                [this, single = !singleWord.isEmpty()] { consumeBatch(single); });
-        connect(networkReply, &QNetworkReply::finished, this, [this, networkReply, singleWord] {
-            if (batchReply != networkReply) return;
-            consumeBatch(!singleWord.isEmpty());
+                [this, single = !singleWord.isEmpty(), repairing] { consumeBatch(single, repairing); });
+        connect(networkReply, &QNetworkReply::finished, this, [this, networkReply, singleWord, repairing] {
+            if (batchReply != networkReply)
+                return;
+            consumeBatch(!singleWord.isEmpty(), repairing);
             const auto status = networkReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             const auto error = networkReply->error();
             auto *line = cache.object(cacheKey);
@@ -230,7 +245,9 @@ void WordLookup::lookupContext(const QString &word, const QJsonObject &context, 
             batchReply = nullptr;
             batchWord.clear();
             networkReply->deleteLater();
-            if (line && selectedWord != singleWord && line->needsRepair(selectedWord))
+            if (line && line->needsRepair(selectedWord) &&
+                (selectedWord != singleWord ||
+                 (!repairing && line->rejectedPartsRetried.contains(selectedWord))))
                 lookupContext(selectedWord, selectedContext, providerEndpoint, providerModel, providerNeedsNoKey);
             else
                 showSelectedCard(selectedWord == singleWord);
@@ -251,7 +268,7 @@ void WordLookup::lookupContext(const QString &word, const QJsonObject &context, 
     }
 }
 
-void WordLookup::consumeBatch(bool singleWord) {
+void WordLookup::consumeBatch(bool singleWord, bool repairing) {
     if (!batchReply || !batchError.isEmpty()) return;
     // Preserve the bounded hosted JSON error for the completion handler.
     const auto status = batchReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -261,21 +278,28 @@ void WordLookup::consumeBatch(bool singleWord) {
         bool selectedCardArrived = false;
         if (auto *line = cache.object(cacheKey)) {
             const bool alreadyAvailable = line->hasCard(selectedWord);
+            const bool hadRejectedParts = line->rejectedPartsRetried.contains(selectedWord);
             const auto entries = batch.entries();
             for (auto entry = entries.begin(); entry != entries.end(); ++entry) {
                 if (line->hasCard(entry.key())) continue;
                 auto card = line->cards.value(entry.key());
-                if (singleWord && !entry->contains("parts")) {
+                if (entry->rejectedParts) {
+                    line->rejectedPartsRetried.insert(entry.key(), repairing);
+                    if (repairing && !card.isEmpty())
+                        continue;
+                } else if (singleWord && !entry->card.contains("parts")) {
                     // Keep the fallback untouched unless the individual answer finishes successfully.
-                    if (!batchReply->isFinished() || status != 200 ||
-                        batchReply->error() != QNetworkReply::NoError || !batch.complete()) continue;
+                    if (line->rejectedPartsRetried.contains(entry.key()) || !batchReply->isFinished() ||
+                        status != 200 || batchReply->error() != QNetworkReply::NoError || !batch.complete())
+                        continue;
                     card.insert("parts", QVariantList{});
                 }
-                card.insert(entry.value());
+                card.insert(entry->card);
                 line->cards.insert(entry.key(), card);
                 if (card.contains("parts")) emit cardReady(entry.key(), card);
             }
-            selectedCardArrived = !alreadyAvailable && line->hasCard(selectedWord);
+            selectedCardArrived = (!alreadyAvailable && line->hasCard(selectedWord)) ||
+                                  (!hadRejectedParts && line->rejectedPartsRetried.contains(selectedWord));
         }
         if (selectedCardArrived) showSelectedCard();
     } catch (const std::exception &error) {
@@ -297,7 +321,9 @@ void WordLookup::clearCard() {
 void WordLookup::showSelectedCard(bool allowFallback) {
     clearCard();
     const auto *line = cache.object(cacheKey);
-    if (line && (line->hasCard(selectedWord) || (allowFallback && line->needsParts(selectedWord)))) {
+    const bool rejected = line && line->rejectedPartsRetried.contains(selectedWord);
+    if (line &&
+        (rejected || line->hasCard(selectedWord) || (allowFallback && line->needsParts(selectedWord)))) {
         const auto answer = line->cards.value(selectedWord);
         definitions = {answer.value("meaning").toString()};
         baseWord = answer.value("lemma").toString();
@@ -310,7 +336,9 @@ void WordLookup::showSelectedCard(bool allowFallback) {
         if (line->detailedWords.contains(selectedWord)) detailState = "complete";
         requestState = "complete";
         statusText.clear();
-        emit cardReady(selectedWord, answer);
+        if (!rejected || line->hasCard(selectedWord) ||
+            (line->rejectedPartsRetried.value(selectedWord) && (!batchReply || batchWord != selectedWord)))
+            emit cardReady(selectedWord, answer);
     } else {
         requestState = batchReply || batchError.isEmpty() ? "loading" : "failed";
         statusText = batchError;

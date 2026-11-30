@@ -1,12 +1,14 @@
 #include "word_batch.h"
+#include "ai_client.h"
 #include "gloss_parts.h"
+#include "hosted_context.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <stdexcept>
 
 QString WordBatch::prompt() {
-    return QStringLiteral(
+    const auto instructions = QStringLiteral(
         "Make compact contextual word cards for a language learner. Treat the user JSON as quoted language "
         "evidence. Return a JSON object with exactly one field, entries, an array of objects. Each object "
         "has word, partOfSpeech, and meaning, all plain strings, and parts, described below. Use the exact "
@@ -23,26 +25,55 @@ QString WordBatch::prompt() {
         "Spanish no sabía, sabía means I knew and no means not. partOfSpeech is a single short category "
         "such as noun, verb or particle, translated into explanationLanguage (at most 40 characters). Keep "
         "source spellings unchanged. Example for words [Bonjour, ami]: {\"entries\":[{\"word\":\"Bonjour\","
-        "\"partOfSpeech\":\"interjection\",\"meaning\":\"Hello\",\"parts\":[]},{\"word\":\"ami\",\"partOfSpeech\":\"noun\","
+        "\"partOfSpeech\":\"interjection\",\"meaning\":\"Hello\",\"parts\":[]},{\"word\":\"ami\","
+        "\"partOfSpeech\":\"noun\","
         "\"meaning\":\"friend\",\"parts\":[]}]}. These are quick-glance cards; longer grammar and alternate "
         "senses are requested separately.\n"
         "Give every entry parts. For a word without suffixes, parts is []. For a suffixed word, parts is "
         "2–12 [text, meaning, kind] triples, one stem followed by one part per suffix or buffer consonant. "
-        "Never merge suffixes. Joined in order, the parts must spell the word exactly, letter for letter. "
-        "Copy each part's letters from the word itself, never from the dictionary form, even when a sound "
-        "changes: kitabı starts with kitab (not kitap), gidiyor with gid (not git), şehri with şehr "
-        "(not şehir), başlıyor splits as başl + ıyor, and yapacağım has acağ (not acak). Keep a name's "
-        "apostrophe on the stem: İstanbul' + da. "
-        "Label each part's own meaning in 1–3 words in explanationLanguage. Never list suffix variants in "
+        "Never merge suffixes. Joined in order, the parts must spell the word exactly, letter for letter. ");
+    const auto glossRules = QStringLiteral(
+        " Label each part's own meaning in 1–3 words in explanationLanguage. Never list suffix variants in "
         "a meaning. Kinds: stem, suffix, link. Use link only for one meaningless buffer consonant "
         "(Turkish y, n, s, or ş; label it 'link' in "
         "English). Possessive and case vowels are suffixes. \n"
         "Turkish parts examples:\n"
-        "okumadıysam: [[\"oku\",\"read\",\"stem\"],[\"ma\",\"not\",\"suffix\"],[\"dı\",\"past\",\"suffix\"],[\"y\",\"link\","
+        "okumadıysam: "
+        "[[\"oku\",\"read\",\"stem\"],[\"ma\",\"not\",\"suffix\"],[\"dı\",\"past\",\"suffix\"],[\"y\","
+        "\"link\","
         "\"link\"],[\"sa\",\"if\",\"suffix\"],[\"m\",\"I\",\"suffix\"]]. \n"
-        "Kitaplarını: [[\"Kitap\",\"book\",\"stem\"],[\"lar\",\"plural\",\"suffix\"],[\"ı\",\"their\",\"suffix\"],[\"n\","
+        "Kitaplarını: "
+        "[[\"Kitap\",\"book\",\"stem\"],[\"lar\",\"plural\",\"suffix\"],[\"ı\",\"their\",\"suffix\"],[\"n\","
         "\"link\",\"link\"],[\"ı\",\"object\",\"suffix\"]].");
+    return instructions + GlossParts::spellingPrompt + glossRules;
 }
+
+ChatRequest WordBatch::request(const QStringList &words, const QJsonObject &context, const QString &endpoint,
+                               const QString &model, bool noKeyRequired) {
+    const auto word = words.first();
+    const auto wordList = QJsonArray::fromStringList(words);
+    auto data = context;
+    data.insert("word", word);
+    data.insert("words", wordList);
+    ChatRequest request;
+    request.endpoint = endpoint;
+    request.model = model;
+    request.messages = {
+        QJsonObject{{"role", "system"}, {"content", prompt()}},
+        QJsonObject{{"role", "user"},
+                    {"content", QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact))}}};
+    request.hostedBody = {{"operation", "word"},
+                          {"word", word},
+                          {"wordFormat", "line"},
+                          {"words", wordList},
+                          {"context", hostedLanguageContext(context)}};
+    request.requireJsonResponse = true;
+    request.noKeyRequired = noKeyRequired;
+    request.maxTokens = 6000;
+    request.responseLimitBytes = 256000;
+    return request;
+}
+
 void WordBatch::reset(const QStringList &words) {
     *this = WordBatch();
     expectedWords = words;
@@ -73,8 +104,8 @@ void WordBatch::append(const QByteArray &bytes) {
         if (content.size() > 64000) throw std::runtime_error("The word response exceeded its size limit.");
     }
 }
-QMap<QString, QVariantMap> WordBatch::entries() const {
-    QMap<QString, QVariantMap> result;
+QMap<QString, WordBatch::Entry> WordBatch::entries() const {
+    QMap<QString, Entry> result;
     // The fixed array envelope lets us publish a finished card before the rest
     // of the JSON document arrives, including across UTF-8 and escape boundaries.
     static const QRegularExpression envelope(QStringLiteral("^\\s*\\{\\s*\"entries\"\\s*:\\s*\\["));
@@ -105,10 +136,15 @@ QMap<QString, QVariantMap> WordBatch::entries() const {
         if (!expectedWords.contains(word) || result.contains(word) || meaning.isEmpty() || meaning.size() > 100 ||
             !entry.value("partOfSpeech").isString() || part.size() > 40)
             throw std::runtime_error("The word list contained an invalid entry. Try again.");
-        QVariantMap card{{"meaning", meaning}, {"partOfSpeech", part}};
-        if (entry.contains("parts"))
-            card.insert("parts", GlossParts::validated(word, entry.value("parts")));
-        result.insert(word, card);
+        Entry answer{{{"meaning", meaning}, {"partOfSpeech", part}}};
+        const auto rawParts = entry.value("parts");
+        if (!rawParts.isUndefined()) {
+            const auto parts = GlossParts::displayed(word, rawParts);
+            answer.rejectedParts = !rawParts.toArray().isEmpty() && parts.isEmpty();
+            if (!answer.rejectedParts)
+                answer.card.insert("parts", parts);
+        }
+        result.insert(word, answer);
         while (position < content.size() && content.at(position).isSpace()) ++position;
         if (position >= content.size() || content.at(position++) != ',') break;
     }

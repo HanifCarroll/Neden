@@ -1,5 +1,7 @@
 #include "explanation_session.h"
+#include "gloss_parts.h"
 #include "network_error.h"
+#include "word_lookup.h"
 #include <QJsonDocument>
 #include <QTimer>
 #include <stdexcept>
@@ -32,6 +34,7 @@ void ExplanationSession::begin(const StudyTarget &target, const QJsonObject &con
     stop();
     try {
         conversation.begin(context);
+        repairedGlosses.clear();
         activeTarget = target;
         subjectText = target.selection;
         subjectContext = target.sourceCue;
@@ -133,8 +136,11 @@ void ExplanationSession::launchConversation(bool fallback) {
             }
             aiReply = nullptr;
             reply->deleteLater();
-            if (requestState == "complete")
+            if (requestState == "complete") {
+                if (conversation.latest().question.isEmpty())
+                    repairBreakdown();
                 emit responseCompleted(answerText);
+            }
             emit changed();
         });
         QTimer::singleShot(120000, reply, [this, reply] {
@@ -198,7 +204,100 @@ void ExplanationSession::consumeEvents() {
     }
 }
 
+QVariantList ExplanationSession::turns() const {
+    auto turns = conversation.turns();
+    for (qsizetype index = 0; index < turns.size(); ++index) {
+        auto turn = turns.at(index).toMap();
+        const auto answer = turn.value("answer").toString();
+        turn.insert("breakdown", index == 0 ? ExplanationResponse::breakdownEntries(answer, repairedGlosses)
+                                            : ExplanationResponse::breakdownEntries(answer));
+        turns[index] = turn;
+    }
+    return turns;
+}
+
+void ExplanationSession::repairBreakdown() {
+    if (!activeTarget || !wordLookup)
+        return;
+    const auto rejected = ExplanationResponse::rejectedGlossWords(answerText);
+    const auto &cue = activeTarget->sourceCue;
+    if (rejected.isEmpty() || cue.isEmpty() || cue.size() > 4000)
+        return;
+    const auto cueWords = WordLookup::glossWordsInCue(cue);
+    auto context = activeTarget->json();
+    if (QJsonDocument(context).toJson().size() > 32000)
+        return;
+    const auto endpoint = settings.endpoint();
+    const auto model = settings.model();
+    const bool noKeyRequired = settings.learning().noKeyRequired;
+    QStringList words;
+    for (const auto &spelling : rejected) {
+        const auto word = cueWords.value(spelling);
+        if (word.isEmpty())
+            continue;
+        const auto parts = wordLookup->cachedGloss(word, context, endpoint, model, noKeyRequired);
+        if (!parts.isEmpty())
+            repairedGlosses.insert(spelling, parts);
+        else if (words.size() < 12)
+            words.append(word);
+    }
+    if (words.isEmpty())
+        return;
+
+    try {
+        context.insert("selection", words.first());
+        glossBatch.reset(words);
+        auto *reply = aiClient.post(WordBatch::request(words, context, endpoint, model, noKeyRequired));
+        glossReply = reply;
+        connect(reply, &QNetworkReply::readyRead, this, &ExplanationSession::consumeGlossRepair);
+        connect(reply, &QNetworkReply::finished, this, [this, reply] {
+            if (glossReply != reply)
+                return;
+            consumeGlossRepair();
+            if (glossReply == reply)
+                stopGlossRepair();
+        });
+    } catch (const std::exception &) {
+        glossBatch = {};
+    }
+}
+
+void ExplanationSession::consumeGlossRepair() {
+    if (!glossReply || glossReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200)
+        return;
+    bool added = false;
+    try {
+        glossBatch.append(glossReply->readAll());
+        const auto entries = glossBatch.entries();
+        for (auto entry = entries.begin(); entry != entries.end(); ++entry) {
+            const auto parts = entry->card.value("parts").toList();
+            const auto spelling = GlossParts::letterSpan(entry.key());
+            if (!parts.isEmpty() && !repairedGlosses.contains(spelling)) {
+                repairedGlosses.insert(spelling, parts);
+                added = true;
+            }
+        }
+    } catch (const std::exception &) {
+        stopGlossRepair();
+    }
+    // Only the presentation changes; history and flashcards keep the original reply.
+    if (added)
+        emit changed();
+}
+
+void ExplanationSession::stopGlossRepair() {
+    if (auto *reply = glossReply.data()) {
+        glossReply = nullptr;
+        reply->disconnect(this);
+        if (!reply->isFinished())
+            reply->abort();
+        reply->deleteLater();
+    }
+    glossBatch = {};
+}
+
 void ExplanationSession::stop() {
+    stopGlossRepair();
     if (!aiReply && !fallbackWaiting)
         return;
 
@@ -236,6 +335,7 @@ void ExplanationSession::invalidateContext() {
     subjectText.clear();
     subjectContext.clear();
     conversation.clear();
+    repairedGlosses.clear();
     activeTarget.reset();
     requestState = "idle";
     emit changed();

@@ -150,7 +150,7 @@ Item {
                 id: turn
                 required property int index
                 readonly property var modelData: pane.explanation.turns[index]
-                readonly property var breakdown: ExplanationFormat.breakdownEntries(modelData.answer)
+                readonly property var breakdown: modelData.breakdown
                 width: conversation.width
                 // Reserve space below a new question so it can start at the top before
                 // any answer arrives. Streaming expands downward without moving the viewport.

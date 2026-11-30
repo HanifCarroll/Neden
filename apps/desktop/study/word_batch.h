@@ -4,13 +4,21 @@
 #include <QStringList>
 #include <QVariantMap>
 
+struct ChatRequest;
+
 // Decodes bounded SSE and exposes only complete, validated word entries.
 class WordBatch {
 public:
+    struct Entry {
+        QVariantMap card;
+        bool rejectedParts = false;
+    };
     static QString prompt();
+    static ChatRequest request(const QStringList &words, const QJsonObject &context, const QString &endpoint,
+                               const QString &model, bool noKeyRequired);
     void reset(const QStringList &words);
     void append(const QByteArray &bytes);
-    QMap<QString, QVariantMap> entries() const;
+    QMap<QString, Entry> entries() const;
     bool complete() const;
 private:
     QStringList expectedWords;

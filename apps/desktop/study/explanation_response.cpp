@@ -93,6 +93,7 @@ QString escapedMarkdown(const QString &text) {
 struct BreakdownEntry {
     QString word, text, note;
     QVariantList parts;
+    bool rejectedParts;
 };
 
 QList<BreakdownEntry> readBreakdown(const QJsonObject &fields) {
@@ -107,24 +108,44 @@ QList<BreakdownEntry> readBreakdown(const QJsonObject &fields) {
         if (!containsWord || text.isEmpty())
             continue;
         const auto note = entry.value("note").toString().simplified();
-        entries.append({word, text, note.size() <= 240 ? note : QString(),
-                        GlossParts::validated(word, entry.value("parts"))});
+        const auto rawParts = entry.value("parts");
+        const auto parts = GlossParts::displayed(word, rawParts);
+        entries.append({word, text, note.size() <= 240 ? note : QString(), parts,
+                        !rawParts.toArray().isEmpty() && parts.isEmpty()});
     }
     return entries;
 }
 } // namespace
 
-QVariantList breakdownEntries(const QString &response) {
+QStringList rejectedGlossWords(const QString &response) {
+    const auto text = response.trimmed();
+    if (!text.startsWith('{'))
+        return {};
+    QStringList words;
+    for (const auto &entry : readBreakdown(availableFields(text.left(65536)))) {
+        if (!entry.rejectedParts || entry.word.size() > 100)
+            continue;
+        const auto spelling = GlossParts::letterSpan(entry.word);
+        if (!spelling.isEmpty() && !words.contains(spelling))
+            words.append(spelling);
+    }
+    return words;
+}
+
+QVariantList breakdownEntries(const QString &response, const GlossRows &repaired) {
     const auto text = response.trimmed();
     if (!text.startsWith('{'))
         return {};
     QVariantList entries;
     bool needsRows = false;
     for (const auto &entry : readBreakdown(availableFields(text.left(65536)))) {
-        needsRows |= !entry.parts.isEmpty() || !entry.note.isEmpty();
+        const auto parts = entry.rejectedParts && entry.word.size() <= 100 && !repaired.isEmpty()
+                               ? repaired.value(GlossParts::letterSpan(entry.word))
+                               : entry.parts;
+        needsRows |= !parts.isEmpty() || !entry.note.isEmpty();
         const auto heading = "<b>" + entry.word.toHtmlEscaped() + "</b> — " + entry.text.toHtmlEscaped();
-        entries.append(QVariantMap{
-            {"word", entry.word}, {"heading", heading}, {"note", entry.note}, {"parts", entry.parts}});
+        entries.append(
+            QVariantMap{{"word", entry.word}, {"heading", heading}, {"note", entry.note}, {"parts", parts}});
     }
     return needsRows ? entries : QVariantList();
 }

@@ -60,6 +60,7 @@ public:
     QString explanationResponse = "### Natural meaning\nI became absorbed.";
     QJsonObject wordOverrides;
     bool holdFirstWordBatch = false;
+    bool holdWholeWordBatch = false;
     QPointer<QTcpSocket> heldWordBatch;
     QByteArray wordBatchTail;
 
@@ -121,9 +122,11 @@ public:
                     if (holdFirstWordBatch && !entries.isEmpty()) {
                         holdFirstWordBatch = false;
                         const QByteArray first =
-                            "{\"entries\":[" +
-                            QJsonDocument(entries.first().toObject()).toJson(QJsonDocument::Compact);
-                        answer = frame(first);
+                            holdWholeWordBatch ? QByteArray{}
+                                               : "{\"entries\":[" + QJsonDocument(entries.first().toObject())
+                                                                        .toJson(QJsonDocument::Compact);
+                        if (!first.isEmpty())
+                            answer = frame(first);
                         wordBatchTail = frame(content.mid(first.size()), "stop") + "data: [DONE]\n\n";
                         heldWordBatch = socket;
                         socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
@@ -679,6 +682,7 @@ private slots:
         saveGlossProof(sidebar, "breakdown.png");
     }
 
+    void captureRound2GlossRepairs();
     void captureAtlas();
     void captureWebsiteScreenshots() {
         if (!qEnvironmentVariableIsSet("NEDEN_CAPTURE_WEBSITE"))
@@ -757,6 +761,7 @@ private slots:
                                          "wordCardShowsSuffixRowsDuringStreamingAndFromCache",
                                          "captureSuffixGlossClips",
                                          "captureSoundChangeGloss",
+                                         "captureRound2GlossRepairs",
                                          "helpDialogsKeepShortcutsIsolated",
                                          "wordCardSeparatesSensesFormsAndUses",
                                          "menusOpenOwnedDialogsAndBlockShortcuts",
@@ -3559,6 +3564,111 @@ private slots:
 
     void cleanupTestCase() { destroyWindow(); }
 };
+
+void NativeUiChecks::captureRound2GlossRepairs() {
+    if (!qEnvironmentVariableIsSet("NEDEN_GLOSS_PROOF") || !qEnvironmentVariableIsSet("NEDEN_CHECK_HEADLESS"))
+        QSKIP("Opt-in offscreen capture of the Round 2 suffix gloss fixtures.");
+    const bool baseline = qEnvironmentVariableIsSet("NEDEN_GLOSS_BASELINE");
+    StudyResponseServer server;
+    server.explanationResponse = R"({"translationHeading":"Translation","breakdownHeading":"Breakdown",
+        "translation":"Please raise your head.","breakdown":[
+            {"word":"Lütfen","text":"please","parts":[]},
+            {"word":"Kafanı","text":"your head","note":"The head belongs to the listener.",
+             "parts":[["Kafa","head","stem"],["n","your","suffix"],["ı","object","suffix"],["n","your","suffix"],["ı","object","suffix"]]},
+            {"word":"kaldır","text":"raise","parts":[]}
+        ],"alignment":[{"text":"head","source":["Kafanı"]}]})";
+    server.wordOverrides = QJsonDocument::fromJson(R"({
+        "istiyorsun":{"meaning":"you want","partOfSpeech":"verb",
+            "parts":[["iste","want","stem"],["i","buffer","link"],["yor","progressive","suffix"],["sun","you","suffix"]]},
+        "Kafanı":{"meaning":"your head","partOfSpeech":"noun",
+            "parts":[["Kafa","head","stem"],["n","your","suffix"],["ı","object","suffix"]]}
+    })")
+                               .object();
+    configureStudyResponses(server);
+    const auto media = QFINDTESTDATA("fixtures/white-smoke.mp4");
+    QVERIFY(!media.isEmpty());
+    QCOMPARE(mpv_set_property_string(playback->handle(), "vo", "null"), 0);
+    playback->attachVideoRenderer();
+    window->resize(1280, 820);
+    QSignalSpy mediaOpened(session.get(), &LearningSession::mediaOpened);
+    session->openVideo(QUrl::fromLocalFile(media));
+    QTRY_COMPARE(mediaOpened.count(), 1);
+    session->setPaused(true);
+    window->setProperty("showRecent", false);
+    window->setProperty("inspectorMode", 0);
+    const auto item = [&](const QString &name) { return visualItem(window->contentItem(), name); };
+    auto *card = item("wordMeaningCard");
+    auto *sidebar = item("learningInspector");
+    auto *subtitle = item("primarySubtitleText");
+    auto *explain = item("primarySubtitleTextExplainButton");
+    QVERIFY(card && sidebar && subtitle && explain);
+    QTRY_COMPARE(sidebar->property("reservedWidth").toDouble(), 0.0);
+    const auto forms = [&](const QString &name) {
+        QStringList text;
+        if (auto *row = item(name)) {
+            for (auto *part : shownGlossParts(row))
+                text.append(visualItem(part, "glossForm")->property("text").toString());
+        }
+        return text;
+    };
+    const QString wordCue = "Bunu gerçekten istiyorsun, değil mi?";
+    session->replaceCues({{0, 30000, wordCue, {}}});
+    QTRY_COMPARE(session->subtitle(), wordCue);
+    QTest::qWait(120); // The caption's hit geometry settles after the video opens.
+    const auto wordPointInCue = wordPoint(subtitle, wordCue.indexOf("istiyorsun") + 3);
+    auto *editor = subtitle->property("editor").value<QQuickItem *>();
+    QVERIFY(editor && editor->contains(editor->mapFromScene(wordPointInCue)));
+    QTest::mouseMove(window, wordPointInCue);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, wordPointInCue);
+    QTRY_COMPARE(study->words()->state(), QString("complete"));
+    QCOMPARE(study->words()->word(), QString("istiyorsun"));
+    QTRY_COMPARE(forms("wordGloss"), baseline ? QStringList{} : (QStringList{"ist", "i", "yor", "sun"}));
+    saveGlossProof(card, "istiyorsun.png");
+    session->closeWordCard(false);
+
+    const QString line = "Lütfen Kafanı kaldır.";
+    session->replaceCues({{0, 30000, line, {}}});
+    QTRY_COMPARE(session->subtitle(), line);
+    server.holdFirstWordBatch = true;
+    server.holdWholeWordBatch = true;
+    const auto hover = [&] { QTest::mouseMove(window, wordPoint(subtitle, line.indexOf("Kafanı") + 2)); };
+    const auto openExplanation = [&] {
+        QVERIFY(explain->isVisible());
+        const QPointF center(explain->width() / 2, explain->height() / 2);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, explain->mapToScene(center).toPoint());
+    };
+    const auto releaseRepair = [&] {
+        QVERIFY(server.heldWordBatch);
+        QCOMPARE(study->explanation()->state(), QString("complete"));
+        QVERIFY(forms("breakdownGloss-Kafanı").isEmpty());
+        server.finishWordBatch();
+    };
+    const auto frames = qEnvironmentVariable("NEDEN_GLOSS_FRAMES");
+    if (!baseline && !frames.isEmpty()) {
+        recordGlossFrames(frames, 120, [&](int frame) {
+            if (frame == 5)
+                hover();
+            if (frame == 15)
+                openExplanation();
+            if (frame == 55)
+                releaseRepair();
+        });
+    } else {
+        hover();
+        QTRY_VERIFY(explain->isVisible());
+        openExplanation();
+        if (!baseline) {
+            QTRY_VERIFY(server.heldWordBatch);
+            releaseRepair();
+        }
+    }
+    QTRY_COMPARE(study->explanation()->state(), QString("complete"));
+    QTRY_COMPARE(sidebar->property("revealProgress").toDouble(), 1.0);
+    QTRY_VERIFY(item("breakdownGloss-Kafanı"));
+    QTRY_COMPARE(forms("breakdownGloss-Kafanı"), baseline ? QStringList{} : (QStringList{"Kafa", "n", "ı"}));
+    QCOMPARE(server.wordRequests, baseline ? 1 : 2);
+    saveGlossProof(sidebar, "kafani-breakdown.png");
+}
 
 #include "atlas/capture.inc"
 

@@ -9,17 +9,17 @@
 
 class ExplanationTests : public QObject {
     Q_OBJECT
-private slots:
-    void deepSeekGlossParts_data() {
+
+    static void loadGlossParts(const QString &path, qsizetype expectedCount) {
         QTest::addColumn<QString>("word");
         QTest::addColumn<QJsonValue>("parts");
         QTest::addColumn<QJsonValue>("expected");
-        QFile fixture(QFINDTESTDATA("fixtures/deepseek-gloss-parts.json"));
+        QFile fixture(path);
         QVERIFY(fixture.open(QIODevice::ReadOnly));
         QJsonParseError error;
         const auto rows = QJsonDocument::fromJson(fixture.readAll(), &error).array();
         QCOMPARE(error.error, QJsonParseError::NoError);
-        QCOMPARE(rows.size(), 288);
+        QCOMPARE(rows.size(), expectedCount);
         for (qsizetype index = 0; index < rows.size(); ++index) {
             const auto row = rows.at(index).toObject();
             const auto word = row.value("word").toString();
@@ -30,11 +30,7 @@ private slots:
         }
     }
 
-    void deepSeekGlossParts() {
-        QFETCH(QString, word);
-        QFETCH(QJsonValue, parts);
-        QFETCH(QJsonValue, expected);
-        const auto result = GlossParts::validated(word, parts);
+    static void compareGlossParts(const QVariantList &result, const QJsonValue &expected) {
         if (expected.isNull()) {
             QVERIFY(result.isEmpty());
             return;
@@ -46,6 +42,24 @@ private slots:
                                      fields.value("kind").toString()});
         }
         QCOMPARE(actual, expected.toArray());
+    }
+
+private slots:
+    void deepSeekGlossParts_data() {
+        loadGlossParts(QFINDTESTDATA("fixtures/deepseek-gloss-parts.json"), 288);
+    }
+    void deepSeekGlossParts() {
+        QFETCH(QString, word);
+        QFETCH(QJsonValue, parts);
+        QFETCH(QJsonValue, expected);
+        compareGlossParts(GlossParts::displayed(word, parts), expected);
+    }
+    void deepSeekRound2GlossParts_data() { loadGlossParts(QFINDTESTDATA("fixtures/parity-r2.json"), 1217); }
+    void deepSeekRound2GlossParts() {
+        QFETCH(QString, word);
+        QFETCH(QJsonValue, parts);
+        QFETCH(QJsonValue, expected);
+        compareGlossParts(GlossParts::validated(word, parts), expected);
     }
 
     void invalidGlossParts_data() {
@@ -63,8 +77,17 @@ private slots:
                R"([["kitap","book","stem"],["ım","my","suffix"],["lar","plural","suffix"]])");
         reject("variant list on softened suffix", "yapacağım",
                R"([["yap","do","stem"],["acak","acağ/ecek","suffix"],["ım","I","suffix"]])");
-        reject("second stem", "kitabı", R"([["kitap","book","stem"],["ı","object","stem"]])");
-        reject("first part is a suffix", "kitabı", R"([["kitap","book","suffix"],["ı","object","suffix"]])");
+        reject("stem after a suffix", "kitaplık",
+               R"([["kitap","book","stem"],["lı","with","suffix"],["k","make","stem"]])");
+        reject("compound softening outside the last stem", "kitabevi",
+               R"([["kitap","book","stem"],["ev","house","stem"],["i","its","suffix"]])");
+        reject("vowel drop before consonant", "oğllar",
+               R"([["oğul","son","stem"],["lar","plural","suffix"]])");
+        reject("particle too short", "mı", R"([["m","question","suffix"],["ı","object","suffix"]])");
+        reject("particle without a second suffix", "miy",
+               R"([["mi","question","suffix"],["y","link","link"]])");
+        reject("interior punctuation", "oku-ma", R"([["oku","read","stem"],["ma","not","suffix"]])");
+        reject("literal punctuation in part", "okuma-", R"([["oku","read","stem"],["ma-","not","suffix"]])");
         reject("no suffix", "anlay", R"([["anla","understand","stem"],["y","link","link"]])");
         reject("multi-letter link", "kitabınla",
                R"([["kitap","book","stem"],["ın","link","link"],["la","with","suffix"]])");

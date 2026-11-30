@@ -30,6 +30,7 @@ public:
           trackTools(directory, preferences, reader, this), lookupHistory(directory, preferences) {
         connect(&preferences, &AppSettings::changed, &wordLookup, &WordLookup::cancel);
         explanations.setHostedAccount(&hostedAccount);
+        explanations.setWordLookup(wordLookup);
         wordLookup.setHostedAccount(&hostedAccount);
         trackTools.setHostedAccount(&hostedAccount);
         connect(&hostedAccount, &HostedAccount::changed, this, [this] {

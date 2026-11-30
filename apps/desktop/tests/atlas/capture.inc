@@ -224,6 +224,8 @@ void NativeUiChecks::captureAtlas() {
     server.wordOverrides.insert(
         "dalmışım",
         QJsonObject{{"meaning", "I became absorbed"}, {"partOfSpeech", "verb"}, {"parts", verbParts}});
+    auto rejectedVerbParts = verbParts;
+    rejectedVerbParts.append(QJsonArray{"ım", "I", "suffix"});
     server.explanationResponse = QString::fromUtf8(
         QJsonDocument(
             QJsonObject{{"translationHeading", "Natural meaning"},
@@ -234,10 +236,11 @@ void NativeUiChecks::captureAtlas() {
                                     QJsonObject{{"word", "televizyona"}, {"text", "in the TV"}},
                                     QJsonObject{{"word", "dalmışım"},
                                                 {"text", "I got engrossed"},
-                                                {"parts", verbParts},
+                                                {"parts", rejectedVerbParts},
                                                 {"note", "The speaker only realized it afterward."}},
                                     QJsonObject{{"word", "ya"}, {"text", "adds conversational emphasis"}}}},
-                        {"alignment", QJsonArray{QJsonObject{{"text", "absorbed"}, {"source", QJsonArray{"dalmışım"}}}}}})
+                        {"alignment",
+                         QJsonArray{QJsonObject{{"text", "absorbed"}, {"source", QJsonArray{"dalmışım"}}}}}})
             .toJson(QJsonDocument::Compact));
     QTest::mouseMove(window, word());
     QTRY_VERIFY(visualItem(subtitle, "subtitleWordHover") && explain->isVisible());
@@ -260,12 +263,14 @@ void NativeUiChecks::captureAtlas() {
     click("closeWordCardButton");
     QTest::mouseMove(window, word());
     QTRY_VERIFY(explain->isVisible());
+    const auto wordRequestsBeforeExplanation = server.wordRequests;
     click("primarySubtitleTextExplainButton");
     QTRY_COMPARE(study->explanation()->state(), QString("complete"));
     QTRY_COMPARE(sidebar->property("revealProgress").toDouble(), 1.0);
     QCOMPARE(study->explanation()->subject(), cue);
     QTRY_VERIFY(item("breakdownGloss-dalmışım") &&
                 shownGlossParts(item("breakdownGloss-dalmışım")).size() == 3);
+    QCOMPARE(server.wordRequests, wordRequestsBeforeExplanation);
     if (snap("explain-line"))
         return;
     server.explanationResponse = "**-mış** presents the realization as indirect. Here, the speaker notices "

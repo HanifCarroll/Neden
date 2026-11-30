@@ -402,17 +402,27 @@ private slots:
     }
 
     void wordAndExplanationPromptsUseSurfaceSpelling() {
-        const QString surfaceSpelling = "letter for letter. Copy each part's letters from the word itself, "
-                                        "never from the dictionary form, "
-                                        "even when a sound changes: kitabı starts with kitab (not kitap), "
-                                        "gidiyor with gid (not git), şehri "
-                                        "with şehr (not şehir), başlıyor splits as başl + ıyor, and "
-                                        "yapacağım has acağ (not acak). Keep a "
-                                        "name's apostrophe on the stem: İstanbul' + da.";
+        const QString surfaceSpelling =
+            "letter for letter. Copy each part's letters from the word itself, never from the "
+            "dictionary form, even when a sound changes: kitabı starts with kitab (not kitap), gidiyor "
+            "with gid (not git), şehri with şehr (not şehir), başlıyor splits as başl + ıyor, and "
+            "yapacağım has acağ (not acak). Keep a name's apostrophe on the stem: İstanbul' + da. A "
+            "word counts as suffixed whenever any ending is attached, including pronouns, place words "
+            "and very common words: benim is ben + im, bizim is biz + im, burada is bura + da, önde is "
+            "ön + de, olur is ol + ur, demek is de + mek. Short verbs and derived words count too: "
+            "geldi is gel + di, aldım is al + dı + m, evli is ev + li, balıkçı is balık + çı. Write "
+            "each suffix once; the parts together have exactly the word's letters, no more. After a "
+            "vowel, your is only n, a suffix, not a link: kafan is kafa + n (your), kafanı is kafa + n "
+            "(your) + ı (object). Each meaning gives one sense in plain words: no slash, no second "
+            "option, and no English suffix such as -ing or -less.";
         Conversation chat;
         chat.begin({{"selection", "gidiyoruz"}});
         QVERIFY(WordBatch::prompt().contains(surfaceSpelling));
-        QVERIFY(chat.messages().first().toObject().value("content").toString().contains(surfaceSpelling));
+        const auto explanation = chat.messages().first().toObject().value("content").toString();
+        QVERIFY(explanation.contains(surfaceSpelling));
+        QVERIFY(explanation.contains("{word, text, parts, optional note}"));
+        QVERIFY(explanation.contains("Give every breakdown entry parts. For a word without suffixes, "
+                                     "parts is []. For a suffixed word, parts is 2–12"));
     }
 
     void wordBatchStreamsOnlyCompleteValidatedEntries() {
@@ -496,7 +506,7 @@ private slots:
         QTest::newRow("apostrophe at start of suffix")
             << QString("İstanbul’da")
             << QByteArray(R"([["İstanbul","Istanbul","stem"],["’da","in","suffix"]])")
-            << QStringList{"İstanbul", "’da"};
+            << QStringList{"İstanbul’", "da"};
         QTest::newRow("meaning lists hyphenated variants")
             << QString("okuma")
             << QByteArray("[[\"oku\",\"read\",\"stem\"],[\"ma\",\"not (-ma/-me)\",\"suffix\"]]")
@@ -573,7 +583,8 @@ private slots:
         QVERIFY(batch.entries().isEmpty());
         batch.append(frame("}"));
         QVERIFY(!batch.complete());
-        const auto card = batch.entries().value(word);
+        const auto answer = batch.entries().value(word);
+        const auto &card = answer.card;
         QCOMPARE(card.value("meaning").toString(), QString("keeps its gloss"));
         QStringList shown;
         for (const auto &part : card.value("parts").toList())
