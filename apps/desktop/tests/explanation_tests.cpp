@@ -112,6 +112,79 @@ private slots:
         QVERIFY(GlossParts::validated(word, document.array()).isEmpty());
     }
 
+    void brokenBreakdownKeepsWholeEntries_data() {
+        QTest::addColumn<QString>("broken");
+        QTest::newRow("missing quote")
+            << QString("{\"word\":\"hadi\",\"text\":\"go on\",\"parts\":[],\"note\":\"like 'come on'.}");
+        QTest::newRow("stray bracket")
+            << QString("{\"word\":\"hadi\",\"text\":\"go on\",\"parts\":[],\"note\":\"a firm threat.\"]}");
+    }
+
+    void brokenBreakdownKeepsWholeEntries() {
+        QFETCH(QString, broken);
+        const QString before = R"({"translation":"We are in the garden.","breakdown":[
+            {"word":"evde","text":"at home","parts":[["ev","home","stem"],["de","at","suffix"]]})";
+        const QString after = R"(,{ "word" : "bahçede","text":"in the garden",
+                                  "parts":[["bahçe","garden","stem"],["de","in","suffix"]]}
+            ],"alignment":[{"text":"garden","source":["bahçede"]}]})";
+        const auto reply = before + ',' + broken + after;
+        const auto expected = ExplanationResponse::breakdownEntries(before + after);
+        QCOMPARE(expected.size(), 2);
+        QCOMPARE(ExplanationResponse::breakdownEntries(reply), expected);
+        const auto markdown = ExplanationResponse::markdown(reply, false);
+        QVERIFY(markdown.contains("We are in the garden."));
+        QVERIFY(markdown.contains("bahçe (garden); de (in)"));
+        QVERIFY(!markdown.contains("**hadi**"));
+        QVERIFY(!ExplanationResponse::isComplete(reply));
+    }
+
+    void breakdownBeforeLaterDamageOrRestartStaysUnchanged() {
+        const QString first = R"({"translationHeading":"Translation","translation":"At home.","breakdown":[
+            {"word":"evde","text":"at home","parts":[["ev","home","stem"],["de","at","suffix"]]}],
+            "alignment":[{"text":"home","source":["evde"]}]})";
+        const QString second = R"({"translationHeading":"Translation","translation":"In the garden.",
+            "breakdown":[{"word":"bahçede","text":"in the garden","note":"Location."}]})";
+        const auto expected = ExplanationResponse::breakdownEntries(first);
+        QCOMPARE(expected.size(), 1);
+        for (const auto &reply : {first.chopped(1) + ",\"invalid\":]}", first + '\n' + second}) {
+            QCOMPARE(ExplanationResponse::breakdownEntries(reply), expected);
+            QCOMPARE(ExplanationResponse::markdown(reply), ExplanationResponse::markdown(first));
+            QVERIFY(!ExplanationResponse::isComplete(reply));
+        }
+    }
+
+    void brokenBreakdownDoesNotRecoverFromLaterFields() {
+        const QString prefix = "{\"translation\":\"At home.\",\"breakdown\":["
+                               "{\"word\":\"evde\",\"text\":\"at home\",\"note\":\"Location.\"}";
+        const QString broken = ",{\"word\":\"hadi\",\"text\":\"go on\",\"note\":\"like 'come on'.}]}";
+        const auto expected = ExplanationResponse::breakdownEntries(prefix + "]}");
+        QCOMPARE(expected.size(), 1);
+        for (const auto *boundary : {"alignment", "translationHeading"}) {
+            const auto reply = prefix + broken + "\n{\"" + boundary +
+                               "\" : [{\"word\":\"bahçede\","
+                               "\"text\":\"in the garden\",\"note\":\"Location.\"}]}";
+            QCOMPARE(ExplanationResponse::breakdownEntries(reply), expected);
+        }
+    }
+
+    void breakdownStreamingOnlyShowsWholeEntries() {
+        const QString opening = "{\"translation\":\"At home, in the garden.\",\"breakdown\":[";
+        const QString first = "{\"word\":\"evde\",\"text\":\"at home\","
+                              "\"note\":\"Quotes \\\"and brackets ] }\\\".\"}";
+        const QString separator = ", \n";
+        const QString second = "{ \"word\" : \"bahçede\",\"text\":\"in the garden\","
+                               "\"parts\":[[\"bahçe\",\"garden\",\"stem\"],[\"de\",\"in\",\"suffix\"]]}";
+        const auto reply = opening + first + separator + second +
+                           "],\"alignment\":[{\"text\":\"home\",\"source\":[\"evde\"]}]}";
+        const auto whole = ExplanationResponse::breakdownEntries(reply);
+        QCOMPARE(whole.size(), 2);
+        for (qsizetype cut = 0; cut <= reply.size(); ++cut) {
+            const auto count = (cut >= opening.size() + first.size()) +
+                               (cut >= opening.size() + first.size() + separator.size() + second.size());
+            QCOMPARE(ExplanationResponse::breakdownEntries(reply.left(cut)), whole.mid(0, count));
+        }
+    }
+
     void structuredAnswersStreamWithoutShowingJsonAndPreserveText() {
         const QString json =
             "{\"translationHeading\":\"Translation\",\"breakdownHeading\":\"Breakdown\",\"translation\":\"Good luck! Good lu"

@@ -26,6 +26,8 @@ public:
     QByteArray lastRequestBody;
     int requests = 0;
     int holdRequest = 0;
+    enum class Ending { Normal, LeaveOpen, Truncate };
+    Ending firstResponseEnding = Ending::Normal;
     HistoryServer() {
         if (!listen(QHostAddress::LocalHost))
             qFatal("Cannot start lookup history fixture");
@@ -78,9 +80,12 @@ public:
 private:
     void respond(QTcpSocket *socket) {
         const auto body = responses.isEmpty() ? QByteArray("{}") : responses.takeFirst();
+        const auto ending = requests == 1 ? firstResponseEnding : Ending::Normal;
+        const auto length = body.size() + (ending != Ending::Normal);
         socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
-                      QByteArray::number(body.size()) + "\r\n\r\n" + body);
-        socket->disconnectFromHost();
+                      QByteArray::number(length) + "\r\n\r\n" + body);
+        if (ending != Ending::LeaveOpen)
+            socket->disconnectFromHost();
     }
     QPointer<QTcpSocket> held;
 };
@@ -545,6 +550,65 @@ private slots:
             QCOMPARE(row(0).size(), 3); // Revisiting the earlier turn does not send another repair.
             QCOMPARE(server.requests, 3);
         }
+    }
+
+    void onlyNaturallyEndedIncompleteExplanationsRepairGlosses_data() {
+        QTest::addColumn<bool>("stop");
+        QTest::addColumn<bool>("fail");
+        QTest::newRow("ended with broken JSON") << false << false;
+        QTest::newRow("stopped after content arrived") << true << false;
+        QTest::newRow("network error after content arrived") << false << true;
+    }
+
+    void onlyNaturallyEndedIncompleteExplanationsRepairGlosses() {
+        QFETCH(bool, stop);
+        QFETCH(bool, fail);
+        QTemporaryDir directory;
+        HistoryServer server;
+        if (stop || fail)
+            server.firstResponseEnding =
+                stop ? HistoryServer::Ending::LeaveOpen : HistoryServer::Ending::Truncate;
+        const QString cue = "Kafanı kaldır.";
+        const QString reply =
+            "{\"translation\":\"Raise your head.\",\"breakdown\":["
+            "{\"word\":\"Kafanı\",\"text\":\"your head\",\"note\":\"The head belongs to the listener.\","
+            "\"parts\":[[\"Kafa\",\"head\",\"stem\"],[\"nı\",\"object\",\"suffix\"],[\"nı\",\"object\","
+            "\"suffix\"]]}],"
+            "\"alignment\":[}";
+        server.responses = {HistoryServer::stream(reply), HistoryServer::stream(R"({"entries":[
+            {"word":"Kafanı","meaning":"your head","partOfSpeech":"noun",
+             "parts":[["Kafa","head","stem"],["n","your","suffix"],["ı","object","suffix"]]}]})")};
+        StudyServices study(directory.path(), [](const QString &) { return QByteArray(); });
+        QVERIFY(study.settings()->configure(server.origin(), "fixture", "https://example.org/%s", false));
+        QVERIFY(study.settings()->configureLearning({{"noKeyRequired", true}}));
+        if (!stop && !fail)
+            server.holdRequest = 2;
+        auto *explanation = study.explanation();
+        QSignalSpy completed(explanation, &ExplanationSession::responseCompleted);
+        explanation->explainContext({{"selection", cue}, {"clickedSubtitle", cue}, {"sourceCue", cue}});
+        if (stop) {
+            QTRY_COMPARE(explanation->state(), QString("streaming"));
+            explanation->stop();
+        }
+        QTRY_COMPARE(explanation->state(), QString("incomplete"));
+        QVERIFY(explanation->answer().contains("Raise your head."));
+        const auto parts = [&] {
+            const auto entries = explanation->turns().first().toMap().value("breakdown").toList();
+            return entries.first().toMap().value("parts").toList();
+        };
+        QVERIFY(parts().isEmpty());
+        const auto message = explanation->message();
+        if (!stop && !fail) {
+            QTRY_COMPARE_WITH_TIMEOUT(server.requests, 2, 1000);
+            QCOMPARE(server.lastPayload().value("words").toArray(), QJsonArray{"Kafanı"});
+            server.release();
+            QTRY_COMPARE(parts().size(), 3);
+        }
+        QTest::qWait(100);
+        QCOMPARE(server.requests, stop || fail ? 1 : 2);
+        QCOMPARE(explanation->state(), QString("incomplete"));
+        QCOMPARE(explanation->message(), message);
+        QCOMPARE(completed.count(), 0);
     }
 
     void explanationRepairCapsItsSingleRequest() {

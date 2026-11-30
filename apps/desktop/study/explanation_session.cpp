@@ -115,7 +115,8 @@ void ExplanationSession::launchConversation(bool fallback) {
             if (aiReply != reply)
                 return;
             const auto code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            if (reply->error() != QNetworkReply::NoError || code != 200) {
+            const bool responseEndedNormally = reply->error() == QNetworkReply::NoError && code == 200;
+            if (!responseEndedNormally) {
                 requestState = answerText.isEmpty() ? "failed" : "incomplete";
                 statusText = hostedFailureMessage(reply, pendingEvents, networkFailureMessage(code, reply->error(), "Explanation failed"));
             } else if (!stream.complete() || answerText.isEmpty() ||
@@ -136,11 +137,11 @@ void ExplanationSession::launchConversation(bool fallback) {
             }
             aiReply = nullptr;
             reply->deleteLater();
-            if (requestState == "complete") {
-                if (conversation.latest().question.isEmpty())
-                    repairBreakdown();
+            if (responseEndedNormally && (requestState == "complete" || requestState == "incomplete") &&
+                conversation.latest().question.isEmpty())
+                repairBreakdown();
+            if (requestState == "complete")
                 emit responseCompleted(answerText);
-            }
             emit changed();
         });
         QTimer::singleShot(120000, reply, [this, reply] {

@@ -1179,8 +1179,8 @@
       "id": "explain-line",
       "title": "Full-line explanation",
       "route": "Player / Explanation",
-      "description": "The sidebar shows the translation and breakdown immediately. A suffix gloss can fill in after the answer.",
-      "notes": "The local response's invalid suffix split is repaired from the word card cache for this cue.",
+      "description": "The sidebar shows the translation and available breakdown entries. An incomplete answer can still show intact entries and their suffix glosses.",
+      "notes": "The local response's invalid suffix split is repaired from the word card cache for this cue. The offscreen Breakdown recovery check separately covers malformed entries.",
       "viewport": "desktop",
       "area": "sidebar",
       "sources": [
@@ -2885,7 +2885,7 @@
       "steps": [
         {
           "from": "word-hover",
-          "action": "Clicks Explain line and reads the translation and breakdown before rejected glosses fill in",
+          "action": "Clicks Explain line and reads the translation and available breakdown entries without waiting for suffix gloss repairs",
           "to": "explain-line"
         },
         {

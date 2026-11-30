@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QString>
 #include <QUrl>
 
@@ -10,7 +11,7 @@
 // shown while streaming; unfinished escapes or objects never become UI text.
 namespace ExplanationResponse {
 namespace {
-qsizetype valueEnd(const QString &text, qsizetype start) {
+qsizetype valueEnd(QStringView text, qsizetype start) {
     bool quoted = false, escaped = false;
     int depth = 0;
     for (qsizetype position = start; position < text.size(); ++position) {
@@ -30,12 +31,46 @@ qsizetype valueEnd(const QString &text, qsizetype start) {
     }
     return -1;
 }
-void skipSpace(const QString &text, qsizetype &position) {
+void skipSpace(QStringView text, qsizetype &position) {
     while (position < text.size() && text.at(position).isSpace()) ++position;
 }
 QJsonValue decodeValue(const QString &value) {
     const auto array = QJsonDocument::fromJson(("[" + value + "]").toUtf8()).array();
     return array.isEmpty() ? QJsonValue() : array.first();
+}
+QJsonArray availableItems(const QString &text, qsizetype position, bool recoverBreakdown) {
+    static const QRegularExpression boundary("\"(?:alignment|translationHeading)\"\\s*:");
+    static const QRegularExpression entryStart(R"(\{\s*"word"\s*:)");
+    const auto stop = recoverBreakdown ? boundary.match(text, position).capturedStart() : -1;
+    QStringView region(text);
+    QJsonArray items;
+    while (position < region.size()) {
+        skipSpace(region, position);
+        if (position >= region.size() || region.at(position) == ']')
+            break;
+        const auto end = region.at(position) == '{' ? valueEnd(region, position) : -1;
+        if (end >= 0) {
+            const auto item = decodeValue(text.mid(position, end - position));
+            if (item.isObject()) {
+                items.append(item);
+                position = end;
+                skipSpace(region, position);
+                if (position >= region.size() || region.at(position++) != ',')
+                    break;
+                continue;
+            }
+        }
+        if (!recoverBreakdown)
+            break;
+        // A broken quote defeats balanced scanning. Resume only at another word entry in this answer.
+        if (stop >= 0)
+            region = region.left(stop);
+        const auto next = entryStart.match(text, position + 1);
+        if (!next.hasMatch() || next.capturedEnd() > region.size())
+            break;
+        position = next.capturedStart();
+    }
+    return items;
 }
 QJsonObject availableFields(const QString &text) {
     const auto complete = QJsonDocument::fromJson(text.toUtf8());
@@ -54,27 +89,14 @@ QJsonObject availableFields(const QString &text) {
         skipSpace(text, position);
         if (position >= text.size()) break;
         const auto end = valueEnd(text, position);
-        if (end < 0) {
-            if (text.at(position) == '[') {
-                QJsonArray items;
-                ++position;
-                while (position < text.size()) {
-                    skipSpace(text, position);
-                    if (position >= text.size() || text.at(position) != '{') break;
-                    const auto itemEnd = valueEnd(text, position);
-                    if (itemEnd < 0) break;
-                    const auto item = decodeValue(text.mid(position, itemEnd - position));
-                    if (!item.isObject()) break;
-                    items.append(item);
-                    position = itemEnd;
-                    skipSpace(text, position);
-                    if (position >= text.size() || text.at(position++) != ',') break;
-                }
-                fields.insert(key, items);
-            }
+        const auto value = end < 0 ? QJsonValue() : decodeValue(text.mid(position, end - position));
+        const bool recoverBreakdown = key == "breakdown" && !value.isArray();
+        if (end < 0 || (recoverBreakdown && text.at(position) == '[')) {
+            if (text.at(position) == '[')
+                fields.insert(key, availableItems(text, position + 1, recoverBreakdown));
             break;
         }
-        fields.insert(key, decodeValue(text.mid(position, end - position)));
+        fields.insert(key, value);
         position = end;
         skipSpace(text, position);
         if (position >= text.size() || text.at(position++) != ',') break;

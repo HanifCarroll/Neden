@@ -683,6 +683,7 @@ private slots:
     }
 
     void captureRound2GlossRepairs();
+    void captureRound3Breakdown();
     void captureAtlas();
     void captureWebsiteScreenshots() {
         if (!qEnvironmentVariableIsSet("NEDEN_CAPTURE_WEBSITE"))
@@ -762,6 +763,7 @@ private slots:
                                          "captureSuffixGlossClips",
                                          "captureSoundChangeGloss",
                                          "captureRound2GlossRepairs",
+                                         "captureRound3Breakdown",
                                          "helpDialogsKeepShortcutsIsolated",
                                          "wordCardSeparatesSensesFormsAndUses",
                                          "menusOpenOwnedDialogsAndBlockShortcuts",
@@ -3668,6 +3670,54 @@ void NativeUiChecks::captureRound2GlossRepairs() {
     QTRY_COMPARE(forms("breakdownGloss-Kafanı"), baseline ? QStringList{} : (QStringList{"Kafa", "n", "ı"}));
     QCOMPARE(server.wordRequests, baseline ? 1 : 2);
     saveGlossProof(sidebar, "kafani-breakdown.png");
+}
+
+void NativeUiChecks::captureRound3Breakdown() {
+    if (!qEnvironmentVariableIsSet("NEDEN_GLOSS_PROOF") || !qEnvironmentVariableIsSet("NEDEN_CHECK_HEADLESS"))
+        QSKIP("Opt-in offscreen capture of Breakdown recovery.");
+    const bool baseline = qEnvironmentVariableIsSet("NEDEN_GLOSS_BASELINE");
+    StudyResponseServer server;
+    server.explanationResponse = R"({"translationHeading":"Translation","breakdownHeading":"Breakdown",
+        "translation":"I'll stay at home a little longer. We'll talk in the garden.","breakdown":[
+            {"word":"Evde","text":"at home","parts":[["Ev","home","stem"],["de","at","suffix"]]},
+            {"word":"biraz","text":"a little","parts":[]},
+            {"word":"daha","text":"longer","parts":[],"note":"How much longer.},
+            {"word":"kalacağım","text":"I will stay","parts":[["kal","stay","stem"],["acağ","future","suffix"],["ım","I","suffix"]]},
+            {"word":"Bahçede","text":"in the garden","parts":[["Bahçe","garden","stem"],["de","in","suffix"]]},
+            {"word":"konuşuruz","text":"we'll talk","parts":[["konuş","talk","stem"],["ur","aorist","suffix"],["uz","we","suffix"]]}
+        ],"alignment":[{"text":"home","source":["Evde"]}]})";
+    configureStudyResponses(server);
+    const auto media = QFINDTESTDATA("fixtures/white-smoke.mp4");
+    QVERIFY(!media.isEmpty());
+    QCOMPARE(mpv_set_property_string(playback->handle(), "vo", "null"), 0);
+    playback->attachVideoRenderer();
+    window->resize(1280, 1020);
+    QSignalSpy mediaOpened(session.get(), &LearningSession::mediaOpened);
+    session->openVideo(QUrl::fromLocalFile(media));
+    QTRY_COMPARE(mediaOpened.count(), 1);
+    session->setPaused(true);
+    window->setProperty("showRecent", false);
+    const QString cue = "Evde biraz daha kalacağım. Bahçede konuşuruz.";
+    session->replaceCues({{0, 30000, cue, {}}});
+    QTRY_COMPARE(session->subtitle(), cue);
+    session->explainCue();
+    auto *explanation = study->explanation();
+    QTRY_COMPARE(explanation->state(), QString("incomplete"));
+    QStringList words;
+    for (const auto &entry : explanation->turns().first().toMap().value("breakdown").toList())
+        words.append(entry.toMap().value("word").toString());
+    QCOMPARE(words, baseline ? (QStringList{"Evde", "biraz"})
+                             : (QStringList{"Evde", "biraz", "kalacağım", "Bahçede", "konuşuruz"}));
+    auto *sidebar = visualItem(window->contentItem(), "learningInspector");
+    QVERIFY(sidebar);
+    QTRY_COMPARE(sidebar->property("revealProgress").toDouble(), 1.0);
+    if (!baseline) {
+        auto *row = visualItem(sidebar, "breakdownGloss-kalacağım");
+        QVERIFY(row);
+        QTRY_COMPARE(shownGlossParts(row).size(), 3);
+    }
+    QCOMPARE(server.requests, 1);
+    saveGlossProof(sidebar, "breakdown.png");
 }
 
 #include "atlas/capture.inc"
