@@ -588,6 +588,97 @@ private slots:
         QCOMPARE(server.requests, 2);
     }
 
+    void captureSoundChangeGloss() {
+        if (!qEnvironmentVariableIsSet("NEDEN_GLOSS_PROOF") ||
+            !qEnvironmentVariableIsSet("NEDEN_CHECK_HEADLESS"))
+            QSKIP("Opt-in offscreen capture of the sound-change gloss fixture.");
+        const bool baseline = qEnvironmentVariableIsSet("NEDEN_GLOSS_BASELINE");
+        StudyResponseServer server;
+        server.explanationResponse =
+            R"json({"translationHeading":"Translation","breakdownHeading":"Breakdown",
+            "translation":"Take your book, we\u0027re going. We\u0027re leaving Istanbul.","breakdown":[
+                {"word":"Kitabını","text":"your book","note":"The book belongs to the listener.","parts":[["Kitap","book","stem"],["ı","your","suffix"],["n","link","link"],["ı","object","suffix"]]},
+                {"word":"al","text":"take"},
+                {"word":"gidiyoruz","text":"we are leaving","parts":[["git","go","stem"],["iyor","progressive","suffix"],["uz","we","suffix"]]},
+                {"word":"İstanbul\u0027dan","text":"from Istanbul","parts":[["İstanbul","Istanbul","stem"],["dan","from","suffix"]]},
+                {"word":"çıkıyoruz","text":"we\u0027re leaving"}
+            ],"alignment":[{"text":"book","source":["Kitabını"]},{"text":"Istanbul","source":["İstanbul\u0027dan"]}]})json";
+        const auto entries = QJsonDocument::fromJson(server.explanationResponse.toUtf8())
+                                 .object()
+                                 .value("breakdown")
+                                 .toArray();
+        const auto verb = entries.at(2).toObject();
+        server.wordOverrides.insert("gidiyoruz", QJsonObject{{"meaning", verb.value("text")},
+                                                             {"partOfSpeech", "verb"},
+                                                             {"parts", verb.value("parts")}});
+        configureStudyResponses(server);
+        const auto media = QFINDTESTDATA("fixtures/white-smoke.mp4");
+        QVERIFY(!media.isEmpty());
+        QCOMPARE(mpv_set_property_string(playback->handle(), "vo", "null"), 0);
+        playback->attachVideoRenderer();
+        window->resize(1280, 820);
+        QSignalSpy mediaOpened(session.get(), &LearningSession::mediaOpened);
+        session->openVideo(QUrl::fromLocalFile(media));
+        QTRY_COMPARE(mediaOpened.count(), 1);
+        session->setPaused(true);
+        window->setProperty("showRecent", false);
+        window->setProperty("inspectorMode", 0);
+        const QString cue = "Kitabını al, gidiyoruz. İstanbul'dan çıkıyoruz.";
+        session->replaceCues({{0, 30000, cue, {}}});
+        QTRY_COMPARE(session->subtitle(), cue);
+        const auto item = [&](const QString &name) { return visualItem(window->contentItem(), name); };
+        auto *sidebar = item("learningInspector");
+        auto *subtitle = item("primarySubtitleText");
+        auto *card = item("wordMeaningCard");
+        QVERIFY(sidebar && subtitle && card);
+        QTRY_COMPARE(sidebar->property("reservedWidth").toDouble(), 0.0);
+        const auto point = [&] { return wordPoint(subtitle, cue.indexOf("gidiyoruz") + 2); };
+        QTRY_VERIFY(subtitle->isVisible() && !point().isNull() &&
+                    QRect(QPoint(), window->size()).contains(point()));
+        // Let the subtitle's deferred selection geometry settle after opening the video.
+        QTest::qWait(120);
+        const auto clickWord = [&] {
+            auto *editor = subtitle->property("editor").value<QQuickItem *>();
+            QVERIFY(editor && editor->contains(editor->mapFromScene(point())));
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point());
+        };
+        const auto frames = qEnvironmentVariable("NEDEN_GLOSS_FRAMES");
+        if (!baseline && !frames.isEmpty()) {
+            recordGlossFrames(frames, 90, [&](int frame) {
+                if (frame == 8)
+                    QTest::mouseMove(window, point());
+                if (frame == 20)
+                    clickWord();
+            });
+        } else {
+            QTest::mouseMove(window, point());
+            QTRY_VERIFY(item("primarySubtitleTextExplainButton")->isVisible());
+            clickWord();
+        }
+        QTRY_COMPARE(study->words()->state(), QString("complete"));
+        QCOMPARE(study->words()->word(), QString("gidiyoruz"));
+        const auto forms = [&](QQuickItem *row) {
+            QStringList text;
+            if (row) {
+                for (auto *part : shownGlossParts(row))
+                    text.append(visualItem(part, "glossForm")->property("text").toString());
+            }
+            return text;
+        };
+        QTRY_COMPARE(forms(item("wordGloss")), baseline ? QStringList{} : (QStringList{"gid", "iyor", "uz"}));
+        saveGlossProof(card, "gidiyoruz.png");
+
+        click("primarySubtitleTextExplainButton");
+        QTRY_COMPARE(study->explanation()->state(), QString("complete"));
+        QTRY_COMPARE(sidebar->property("revealProgress").toDouble(), 1.0);
+        QTRY_VERIFY(item("breakdownGloss-Kitabını") && item("breakdownGloss-İstanbul'dan"));
+        QTRY_COMPARE(forms(item("breakdownGloss-Kitabını")),
+                     baseline ? QStringList{} : (QStringList{"Kitab", "ı", "n", "ı"}));
+        QTRY_COMPARE(forms(item("breakdownGloss-İstanbul'dan")),
+                     baseline ? QStringList{} : (QStringList{"İstanbul'", "dan"}));
+        saveGlossProof(sidebar, "breakdown.png");
+    }
+
     void captureAtlas();
     void captureWebsiteScreenshots() {
         if (!qEnvironmentVariableIsSet("NEDEN_CAPTURE_WEBSITE"))
@@ -665,6 +756,7 @@ private slots:
                                          "sidebarShowsSuffixRowsAndKeepsAlignment",
                                          "wordCardShowsSuffixRowsDuringStreamingAndFromCache",
                                          "captureSuffixGlossClips",
+                                         "captureSoundChangeGloss",
                                          "helpDialogsKeepShortcutsIsolated",
                                          "wordCardSeparatesSensesFormsAndUses",
                                          "menusOpenOwnedDialogsAndBlockShortcuts",

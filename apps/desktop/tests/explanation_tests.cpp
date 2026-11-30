@@ -1,11 +1,94 @@
 #include "explanation_format.h"
 #include "explanation_response.h"
+#include "gloss_parts.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTextDocument>
 #include <QtTest>
 
 class ExplanationTests : public QObject {
     Q_OBJECT
 private slots:
+    void deepSeekGlossParts_data() {
+        QTest::addColumn<QString>("word");
+        QTest::addColumn<QJsonValue>("parts");
+        QTest::addColumn<QJsonValue>("expected");
+        QFile fixture(QFINDTESTDATA("fixtures/deepseek-gloss-parts.json"));
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        QJsonParseError error;
+        const auto rows = QJsonDocument::fromJson(fixture.readAll(), &error).array();
+        QCOMPARE(error.error, QJsonParseError::NoError);
+        QCOMPARE(rows.size(), 288);
+        for (qsizetype index = 0; index < rows.size(); ++index) {
+            const auto row = rows.at(index).toObject();
+            const auto word = row.value("word").toString();
+            const auto label = QString("%1-%2").arg(index + 1).arg(word).toUtf8();
+            const auto expected = row.value("expected");
+            QVERIFY(expected.isArray() || expected.isNull());
+            QTest::newRow(label.constData()) << word << row.value("parts") << expected;
+        }
+    }
+
+    void deepSeekGlossParts() {
+        QFETCH(QString, word);
+        QFETCH(QJsonValue, parts);
+        QFETCH(QJsonValue, expected);
+        const auto result = GlossParts::validated(word, parts);
+        if (expected.isNull()) {
+            QVERIFY(result.isEmpty());
+            return;
+        }
+        QJsonArray actual;
+        for (const auto &part : result) {
+            const auto fields = part.toMap();
+            actual.append(QJsonArray{fields.value("text").toString(), fields.value("meaning").toString(),
+                                     fields.value("kind").toString()});
+        }
+        QCOMPARE(actual, expected.toArray());
+    }
+
+    void invalidGlossParts_data() {
+        QTest::addColumn<QString>("word");
+        QTest::addColumn<QByteArray>("parts");
+        const auto reject = [](const char *label, const char *word, const char *parts) {
+            QTest::newRow(label) << QString::fromUtf8(word) << QByteArray(parts);
+        };
+        reject("unrelated stem mismatch", "kitazı", R"([["kitap","book","stem"],["ı","object","suffix"]])");
+        reject("stem softened before consonant", "kitablar",
+               R"([["kitap","book","stem"],["lar","plural","suffix"]])");
+        reject("suffix softened before consonant", "yapacağlar",
+               R"([["yap","do","stem"],["acak","future","suffix"],["lar","plural","suffix"]])");
+        reject("misplaced suffixes", "kitaplarım",
+               R"([["kitap","book","stem"],["ım","my","suffix"],["lar","plural","suffix"]])");
+        reject("variant list on softened suffix", "yapacağım",
+               R"([["yap","do","stem"],["acak","acağ/ecek","suffix"],["ım","I","suffix"]])");
+        reject("second stem", "kitabı", R"([["kitap","book","stem"],["ı","object","stem"]])");
+        reject("first part is a suffix", "kitabı", R"([["kitap","book","suffix"],["ı","object","suffix"]])");
+        reject("no suffix", "anlay", R"([["anla","understand","stem"],["y","link","link"]])");
+        reject("multi-letter link", "kitabınla",
+               R"([["kitap","book","stem"],["ın","link","link"],["la","with","suffix"]])");
+        reject("non-letter link", "oku!ma",
+               R"([["oku","read","stem"],["!","link","link"],["ma","not","suffix"]])");
+        reject("empty meaning", "kitabı", R"([["kitap","book","stem"],["ı","  ","suffix"]])");
+        reject("four-word meaning", "kitabı",
+               R"([["kitap","a very thick book","stem"],["ı","object","suffix"]])");
+        reject("control in meaning", "kitabı", R"([["kitap","a\tbook","stem"],["ı","object","suffix"]])");
+        reject("control in part", "kitabı", R"([["kitap\t","book","stem"],["ı","object","suffix"]])");
+        reject("space in part", "kitabı", R"([["kitap ","book","stem"],["ı","object","suffix"]])");
+        QTest::newRow("word too long") << QString(100, 'a') + "s"
+                                       << QByteArray("[[\"") + QByteArray(100, 'a') +
+                                              "\",\"stem\",\"stem\"],[\"s\",\"plural\",\"suffix\"]]";
+    }
+
+    void invalidGlossParts() {
+        QFETCH(QString, word);
+        QFETCH(QByteArray, parts);
+        const auto document = QJsonDocument::fromJson(parts);
+        QVERIFY(document.isArray());
+        QVERIFY(GlossParts::validated(word, document.array()).isEmpty());
+    }
+
     void structuredAnswersStreamWithoutShowingJsonAndPreserveText() {
         const QString json =
             "{\"translationHeading\":\"Translation\",\"breakdownHeading\":\"Breakdown\",\"translation\":\"Good luck! Good lu"

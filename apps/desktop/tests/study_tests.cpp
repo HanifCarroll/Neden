@@ -1,6 +1,8 @@
 #include "study_services.h"
 #include "subtitle_appearance.h"
 #include "network_error.h"
+#include "conversation.h"
+#include "word_batch.h"
 #include <QTcpServer>
 #include <QUrlQuery>
 #include <QTcpSocket>
@@ -399,6 +401,20 @@ private slots:
         QVERIFY_THROWS_EXCEPTION(std::runtime_error, WordLookup::parseContextMeaning(QByteArray(64001, 'x')));
     }
 
+    void wordAndExplanationPromptsUseSurfaceSpelling() {
+        const QString surfaceSpelling = "letter for letter. Copy each part's letters from the word itself, "
+                                        "never from the dictionary form, "
+                                        "even when a sound changes: kitabı starts with kitab (not kitap), "
+                                        "gidiyor with gid (not git), şehri "
+                                        "with şehr (not şehir), başlıyor splits as başl + ıyor, and "
+                                        "yapacağım has acağ (not acak). Keep a "
+                                        "name's apostrophe on the stem: İstanbul' + da.";
+        Conversation chat;
+        chat.begin({{"selection", "gidiyoruz"}});
+        QVERIFY(WordBatch::prompt().contains(surfaceSpelling));
+        QVERIFY(chat.messages().first().toObject().value("content").toString().contains(surfaceSpelling));
+    }
+
     void wordBatchStreamsOnlyCompleteValidatedEntries() {
         const auto frame = [](const QByteArray &content, const QString &finish = {}) {
             QJsonObject choice{{"delta", QJsonObject{{"content", QString::fromUtf8(content)}}}};
@@ -464,7 +480,15 @@ private slots:
         QTest::newRow("apostrophe omitted")
             << QString("İstanbul'da")
             << QByteArray(R"([["İstanbul","Istanbul","stem"],["da","in","suffix"]])")
-            << QStringList{};
+            << QStringList{"İstanbul'", "da"};
+        QTest::newRow("standalone typographic apostrophe")
+            << QString("Mecnun’a")
+            << QByteArray(R"([["Mecnun","Mecnun","stem"],["’","","link"],["a","to","suffix"]])")
+            << QStringList{"Mecnun’", "a"};
+        QTest::newRow("g softening marked with a link")
+            << QString("dağım")
+            << QByteArray(R"([["dag","mountain","stem"],["ğ","link","link"],["ım","my","suffix"]])")
+            << QStringList{"dağ", "ım"};
         QTest::newRow("apostrophe at end of stem")
             << QString("İstanbul'da")
             << QByteArray("[[\"İstanbul'\",\"Istanbul\",\"stem\"],[\"da\",\"in\",\"suffix\"]]")

@@ -37,8 +37,12 @@ nearby subtitles supply interpretation evidence. “Explain line” still explic
 selects the full cue. Breakdown entries show the exact suffixes, each with a
 short label in the explanation language. An optional note adds context, not a
 second explanation of the suffixes. The sidebar omits invalid or absent parts
-without dropping the entry. Flashcards and line lookup history retain Markdown
-with the parts written inline. Word lookup history includes `result.parts` only
+without dropping the entry. Both views use the letters in the subtitle word, even
+if the provider gives a Turkish dictionary form with consonant softening, a dropped
+stem vowel, or an a/e change before the progressive suffix. A missing name
+apostrophe stays with the stem. Other spelling mismatches still hide the row.
+Flashcards and line lookup history retain Markdown with the parts written inline.
+Word lookup history includes `result.parts` only
 when the validated array is nonempty. Follow-ups retain their frozen context and
 normal Markdown.
 

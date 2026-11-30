@@ -4,6 +4,12 @@
 #include <QRegularExpression>
 
 namespace {
+struct Part {
+    QString text;
+    QString meaning;
+    QString kind;
+};
+
 bool apostrophe(QChar character) {
     return character == u'\'' || character == u'’';
 }
@@ -48,6 +54,54 @@ bool listsSuffixVariants(const QString &meaning, QString spelling, bool suffix) 
     }
     return false;
 }
+
+bool vowel(QChar letter) {
+    return QStringView(u"aeıioöuüâîû").contains(letter);
+}
+
+bool highVowel(QChar letter) {
+    return QStringView(u"ıiuü").contains(letter);
+}
+
+QChar softened(QChar letter) {
+    switch (letter.unicode()) {
+    case u'k':
+    case u'g':
+        return u'ğ';
+    case u'p':
+        return u'b';
+    case u't':
+        return u'd';
+    case u'ç':
+        return u'c';
+    default:
+        return {};
+    }
+}
+
+bool matchesPart(const QString &text, const QString &form, const QString &next, bool stem) {
+    if (text == form)
+        return true;
+    if (form.isEmpty())
+        return false;
+    if (!next.isEmpty() && vowel(next.front()) && text.size() == form.size() &&
+        softened(text.back()) == form.back() && text.chopped(1) == form.chopped(1))
+        return true;
+    if (!stem)
+        return false;
+
+    // The end of the stem is already fixed by the suffixes to its right.
+    if (text.size() >= 3 && vowel(text.at(text.size() - 2)) && text.back().isLetter() &&
+        !vowel(text.back()) && text.chopped(2) + text.back() == form)
+        return true;
+    if ((text.back() == u'a' || text.back() == u'e') && !next.isEmpty() &&
+        (next.startsWith("yor") ||
+         (highVowel(next.front()) && QStringView(next).mid(1).startsWith(u"yor")))) {
+        const auto base = text.chopped(1);
+        return form == base || (highVowel(form.back()) && form.chopped(1) == base);
+    }
+    return false;
+}
 } // namespace
 
 QVariantList GlossParts::validated(const QString &word, const QJsonValue &value) {
@@ -56,9 +110,8 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
         return {};
 
     const auto spelling = word.normalized(QString::NormalizationForm_C);
-    QVariantList result;
-    QString joined, matched;
-    qsizetype offset = 0;
+    QList<Part> parsed;
+    QString evidence = spelling;
     bool hasSuffix = false;
     for (const auto &item : parts) {
         auto part = item.toArray();
@@ -72,8 +125,11 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
         const auto rawMeaning = part.at(1).toString();
         const auto meaning = rawMeaning.simplified();
         const auto kind = part.at(2).toString();
+        if (text.size() == 1 && apostrophe(text.front()))
+            continue;
         if (text.isEmpty() || text.size() > 100 || meaning.isEmpty() || rawMeaning.size() > 48 ||
-            meaning.count(u' ') > 2 || (offset == 0 ? kind != "stem" : kind != "suffix" && kind != "link"))
+            meaning.count(u' ') > 2 ||
+            (parsed.isEmpty() ? kind != "stem" : kind != "suffix" && kind != "link"))
             return {};
         for (const auto character : text) {
             if (character.isSpace() || character.category() == QChar::Other_Control)
@@ -85,28 +141,59 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
         }
 
         if (listsSuffixVariants(meaning, text, kind == "suffix") ||
-            (text.size() == 1 && apostrophe(text.front())) || offset + text.size() > spelling.size() ||
             (kind == "link" && (text.toUcs4().size() != 1 || !QChar::isLetter(text.toUcs4().first()))))
             return {};
-        const auto form = spelling.mid(offset, text.size());
-        joined += text;
-        matched += form;
-        offset += text.size();
         hasSuffix |= kind == "suffix";
-        // Softened k belongs to the morpheme the model split it from.
+        evidence += text;
         if (kind == "link" && text.front().toLower() == u'ğ') {
+            auto &previous = parsed.last().text;
+            const auto last = previous.back().toLower();
+            if (last == u'k' || last == u'g') {
+                previous[previous.size() - 1] = u'ğ';
+                continue;
+            }
+        }
+        parsed.append({text, meaning, kind});
+    }
+    if (!hasSuffix)
+        return {};
+
+    // Match suffixes from the end so dropping a vowel cannot shift a boundary.
+    const bool turkic = evidence.contains(u'İ') || evidence.contains(u'ı');
+    QStringList forms;
+    QString next;
+    auto end = spelling.size();
+    for (qsizetype i = parsed.size() - 1; i >= 0; --i) {
+        const auto &part = parsed.at(i);
+        auto lettersEnd = end;
+        if (!next.isEmpty() && lettersEnd > 0 && apostrophe(spelling.at(lettersEnd - 1)) &&
+            !apostrophe(part.text.back()))
+            --lettersEnd; // An omitted apostrophe stays with the part on its left.
+        const auto start = i == 0 ? 0 : lettersEnd - part.text.size();
+        if (start >= lettersEnd || start < 0)
+            return {};
+        const auto text = fold(part.text, turkic);
+        if (!matchesPart(text, fold(spelling.mid(start, lettersEnd - start), turkic), next, i == 0))
+            return {};
+        forms.prepend(spelling.mid(start, end - start));
+        next = text;
+        end = start;
+    }
+
+    QVariantList result;
+    for (qsizetype i = 0; i < parsed.size(); ++i) {
+        const auto &part = parsed.at(i);
+        const auto &form = forms.at(i);
+        if (form != part.text && listsSuffixVariants(part.meaning, form, part.kind == "suffix"))
+            return {};
+        // Softened k belongs to the morpheme the model split it from.
+        if (part.kind == "link" && part.text.front().toLower() == u'ğ') {
             auto previous = result.last().toMap();
             previous["text"] = previous.value("text").toString() + form;
             result.last() = previous;
         } else {
-            result.append(QVariantMap{{"text", form}, {"meaning", meaning}, {"kind", kind}});
+            result.append(QVariantMap{{"text", form}, {"meaning", part.meaning}, {"kind", part.kind}});
         }
     }
-
-    // Use Turkic case pairs when either spelling distinguishes dotted and dotless I.
-    const auto evidence = joined + matched;
-    const bool turkic = evidence.contains(u'İ') || evidence.contains(u'ı');
-    if (!hasSuffix || offset != spelling.size() || fold(joined, turkic) != fold(matched, turkic))
-        return {};
     return result;
 }

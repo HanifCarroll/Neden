@@ -269,6 +269,36 @@ private slots:
         QCOMPARE(kinds.value("followup"), 1);
         QCOMPARE(kinds.value("save"), 1);
     }
+    void wordHistoryRecordsSurfaceSpellingForAlignedParts() {
+        QTemporaryDir directory;
+        HistoryServer server;
+        server.responses = {HistoryServer::stream(R"({"entries":[
+            {"word":"gidiyoruz","partOfSpeech":"verb","meaning":"we are leaving",
+             "parts":[["git","go","stem"],["iyor","progressive","suffix"],["uz","we","suffix"]]}]})")};
+        StudyServices study(directory.path(), [](const QString &) { return QByteArray(); });
+        QVERIFY(study.settings()->configure(server.origin(), "fixture", "https://example.org/%s", false));
+        QVERIFY(
+            study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}}));
+        HistoryPlayback playback;
+        SubtitleTimeline timeline;
+        timeline.replacePrimary({{0, 4000, "gidiyoruz", {}}});
+        StudyInteraction interaction(playback, timeline);
+        interaction.setServices(&study);
+        interaction.setMedia(directory.filePath("fixture.webm"));
+        interaction.lookupWordAt("gidiyoruz", 2);
+        QTRY_COMPARE(study.words()->state(), QString("complete"));
+        study.history()->flush();
+        QFile history(directory.filePath("lookups.jsonl"));
+        QVERIFY(history.open(QIODevice::ReadOnly));
+        const auto gesture = QJsonDocument::fromJson(history.readLine()).object();
+        const auto completion = QJsonDocument::fromJson(history.readLine()).object();
+        QCOMPARE(completion.value("id"), gesture.value("id"));
+        const QJsonArray parts{QJsonObject{{"text", "gid"}, {"meaning", "go"}, {"kind", "stem"}},
+                               QJsonObject{{"text", "iyor"}, {"meaning", "progressive"}, {"kind", "suffix"}},
+                               QJsonObject{{"text", "uz"}, {"meaning", "we"}, {"kind", "suffix"}}};
+        QCOMPARE(completion.value("result").toObject().value("parts").toArray(), parts);
+    }
+
     void incompleteWordRepairKeepsTheKnownMeaning_data() {
         QTest::addColumn<bool>("switchWords");
         QTest::newRow("failed repair") << false;

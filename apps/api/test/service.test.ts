@@ -108,7 +108,7 @@ describe("request boundary", () => {
       const system = providerBody(studyRequest.parse(request)).messages[0].content;
       expect(system).toContain("Never merge suffixes");
       expect(system).toContain("Never list suffix variants in a meaning.");
-      expect(system).toContain("spell the word exactly, letter for letter");
+      expect(system).toContain("letter for letter. Copy each part's letters from the word itself, never from the dictionary form, even when a sound changes: kitabı starts with kitab (not kitap), gidiyor with gid (not git), şehri with şehr (not şehir), başlıyor splits as başl + ıyor, and yapacağım has acağ (not acak). Keep a name's apostrophe on the stem: İstanbul' + da.");
       for (const [example, parts] of Object.entries(splits)) {
         expect(system).toContain(`${example}: ${JSON.stringify(parts)}`);
       }
