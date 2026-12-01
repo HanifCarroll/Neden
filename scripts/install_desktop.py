@@ -234,6 +234,31 @@ def ensure_closed(bundle):
         raise InstalledAppRunning(f"{bundle} is open; it was left running and not replaced")
 
 
+def close_for_replacement(bundle, no_quit):
+    """Quit the installed app before replacing it, or under --no-quit refuse instead of quitting."""
+    if no_quit:
+        ensure_closed(bundle)
+    else:
+        stop_installed_app(bundle)
+
+
+def roll_back(destination, backup, no_quit):
+    """Put the previous app back after a failed replacement. Under --no-quit, never quit a copy
+    someone has opened meanwhile: leave it running and keep the previous app beside it."""
+    if destination.exists():
+        if no_quit and running_pids(destination):
+            if backup.exists():
+                kept = destination.with_name(f"{destination.stem} (previous {int(time.time())}){destination.suffix}")
+                backup.rename(kept)
+                print(f"{destination} was opened during a failed update; the previous app is at {kept}", file=sys.stderr)
+            return
+        if not no_quit:
+            stop_installed_app(destination)
+        shutil.rmtree(destination)
+    if backup.exists():
+        backup.rename(destination)
+
+
 def check_prebuilt(bundle, repository=ROOT, host_version=None):
     """Accept a bundle packaged elsewhere only when it was built from this checkout's exact HEAD."""
     info_path = bundle / "Contents/Info.plist"
@@ -345,6 +370,9 @@ def main():
     if args.no_quit:
         ensure_closed(destination)
     if args.prebuilt:
+        if not (ROOT / "build/desktop/CMakeCache.txt").is_file():
+            raise PrebuiltRejected("This checkout has no configured build to read the signing identity from; "
+                                   "build from source instead")
         prebuilt = args.prebuilt.expanduser().absolute()
         check_prebuilt(prebuilt)
     else:
@@ -370,9 +398,7 @@ def main():
             backup = Path(update) / "Previous.app"
             run("ditto", staged, replacement)
             run("codesign", "--verify", "--deep", "--strict", replacement)
-            if args.no_quit:
-                ensure_closed(destination)
-            stop_installed_app(destination)
+            close_for_replacement(destination, args.no_quit)
             if destination.exists():
                 installed_info = plistlib.loads((destination / "Contents/Info.plist").read_bytes())
                 if installed_info.get("CFBundleIdentifier") != BUNDLE_ID:
@@ -392,11 +418,7 @@ def main():
                     if not running_pids(destination):
                         raise RuntimeError("The installed app did not stay running")
             except BaseException:
-                if destination.exists():
-                    stop_installed_app(destination)
-                    shutil.rmtree(destination)
-                if backup.exists():
-                    backup.rename(destination)
+                roll_back(destination, backup, args.no_quit)
                 raise
     print(f"Installed {destination} from source {revision} with the configured signing identity.")
 

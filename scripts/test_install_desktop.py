@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from install_desktop import (BUNDLE_ID, InstalledAppRunning, PrebuiltRejected, check_prebuilt, ensure_closed, entry_point,
+from install_desktop import (BUNDLE_ID, InstalledAppRunning, PrebuiltRejected, check_prebuilt, close_for_replacement,
+                             ensure_closed, entry_point, roll_back,
                              main, minimum_macos, validate_install_destination, version_tuple)
 
 
@@ -166,6 +167,54 @@ class InstallFlowTests(unittest.TestCase):
                 ensure_closed(Path('/Applications/Neden.app'))
         with patch('install_desktop.running_pids', return_value=[]):
             ensure_closed(Path('/Applications/Neden.app'))
+
+    def test_prebuilt_without_a_configured_build_is_rejected_so_the_caller_builds(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        with patch('install_desktop.sys.platform', 'darwin'), patch('install_desktop.ROOT', Path(directory.name)), \
+                patch('install_desktop.sys.argv', ['install_desktop.py', '--no-launch', '--prebuilt', '/tmp/Neden.app']), \
+                patch('install_desktop.check_prebuilt', side_effect=AssertionError('checked the package')):
+            with self.assertRaisesRegex(PrebuiltRejected, 'no configured build'):
+                main()
+
+    def test_no_quit_never_quits_before_replacing(self):
+        stop = patch('install_desktop.stop_installed_app', side_effect=AssertionError('quit the app'))
+        with stop, patch('install_desktop.running_pids', return_value=[123]):
+            with self.assertRaises(InstalledAppRunning):
+                close_for_replacement(Path('/Applications/Neden.app'), no_quit=True)
+        with stop, patch('install_desktop.running_pids', return_value=[]):
+            close_for_replacement(Path('/Applications/Neden.app'), no_quit=True)
+        with patch('install_desktop.stop_installed_app') as quit_app:
+            close_for_replacement(Path('/Applications/Neden.app'), no_quit=False)
+            quit_app.assert_called_once()
+
+    def rollback_bundles(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        destination, backup = root / 'Neden.app', root / 'update/Previous.app'
+        for bundle, label in ((destination, 'new'), (backup, 'old')):
+            bundle.mkdir(parents=True)
+            (bundle / 'label').write_text(label)
+        return root, destination, backup
+
+    def test_no_quit_rollback_leaves_an_opened_copy_and_keeps_the_previous_app(self):
+        root, destination, backup = self.rollback_bundles()
+        with patch('install_desktop.stop_installed_app', side_effect=AssertionError('quit the app')), \
+                patch('install_desktop.running_pids', return_value=[123]), patch('install_desktop.sys.stderr'):
+            roll_back(destination, backup, no_quit=True)
+        self.assertEqual((destination / 'label').read_text(), 'new')
+        kept = [path for path in root.iterdir() if path.name.startswith('Neden (previous')]
+        self.assertEqual([(path / 'label').read_text() for path in kept], ['old'])
+
+    def test_rollback_restores_the_previous_app(self):
+        for no_quit in (True, False):
+            root, destination, backup = self.rollback_bundles()
+            with patch('install_desktop.stop_installed_app') as quit_app, \
+                    patch('install_desktop.running_pids', return_value=[]):
+                roll_back(destination, backup, no_quit=no_quit)
+            self.assertEqual((destination / 'label').read_text(), 'old')
+            self.assertEqual(quit_app.called, not no_quit)
 
     def test_rejected_package_and_open_app_have_their_own_exit_status(self):
         for error, status in ((PrebuiltRejected('rejected'), 4), (InstalledAppRunning('open'), 3)):
