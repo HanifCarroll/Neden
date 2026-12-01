@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from install_desktop import BUNDLE_ID, validate_install_destination
+from install_desktop import BUNDLE_ID, check_prebuilt, minimum_macos, validate_install_destination
 
 
 class InstallDestinationTests(unittest.TestCase):
@@ -47,6 +47,82 @@ class InstallDestinationTests(unittest.TestCase):
         for destination in (self.bundle, Path(self.directory.name)):
             with self.assertRaisesRegex(SystemExit, 'app bundle path'):
                 validate_install_destination(destination, "-")
+
+
+class PrebuiltBundleTests(unittest.TestCase):
+    """A package built on another Mac is installed only for the exact revision checked out here."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        self.repository = root / 'checkout'
+        self.repository.mkdir()
+        self.git('init', '--quiet')
+        self.older = self.commit('first')
+        self.head = self.commit('second')
+        self.bundle = root / 'Neden.app'
+        patcher = patch('install_desktop.minimum_macos', return_value=(27, 0))
+        self.minimum = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def git(self, *arguments):
+        return subprocess.check_output(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+                                        *arguments], cwd=self.repository, text=True).strip()
+
+    def commit(self, message):
+        self.git('commit', '--quiet', '--allow-empty', '-m', message)
+        return self.git('rev-parse', '--short', 'HEAD')
+
+    def packaged(self, revision, identifier=BUNDLE_ID):
+        contents = self.bundle / 'Contents'
+        contents.mkdir(parents=True, exist_ok=True)
+        (contents / 'Info.plist').write_bytes(plistlib.dumps(
+            {'CFBundleIdentifier': identifier, 'NedenSourceRevision': revision}))
+
+    def check(self, host_version=(27, 3)):
+        return check_prebuilt(self.bundle, repository=self.repository, host_version=host_version)
+
+    def test_package_from_the_checked_out_revision_is_accepted(self):
+        self.packaged(self.head)
+        self.assertEqual(self.check(), self.head)
+
+    def test_package_from_another_or_unknown_revision_is_rejected(self):
+        for revision in (self.older, 'abcdef1'):
+            self.packaged(revision)
+            with self.assertRaisesRegex(SystemExit, 'Prebuilt app is from'):
+                self.check()
+
+    def test_package_from_uncommitted_work_is_rejected(self):
+        for revision in (f'{self.head}-dirty', ''):
+            self.packaged(revision)
+            with self.assertRaisesRegex(SystemExit, 'no clean source revision'):
+                self.check()
+
+    def test_another_app_is_rejected(self):
+        self.packaged(self.head, 'org.example.other-app')
+        with self.assertRaisesRegex(SystemExit, 'is not Neden'):
+            self.check()
+
+    def test_missing_bundle_is_rejected(self):
+        with self.assertRaisesRegex(SystemExit, 'not a packaged Neden app'):
+            self.check()
+
+    def test_package_that_needs_a_newer_macos_is_rejected(self):
+        self.packaged(self.head)
+        self.minimum.return_value = (27, 4)
+        with self.assertRaisesRegex(SystemExit, 'needs macOS 27.4'):
+            self.check(host_version=(27, 3))
+        self.assertEqual(self.check(host_version=(27, 4)), self.head)
+
+
+class MinimumMacosTests(unittest.TestCase):
+    def test_highest_requirement_across_binaries_wins(self):
+        reports = {'a': '      cmd LC_BUILD_VERSION\n    minos 26.0\n      sdk 27.2\n',
+                   'b': '      cmd LC_BUILD_VERSION\n    minos 27.2\n      sdk 27.2\n'}
+        with patch('install_desktop.binaries', return_value=[Path(name) for name in reports]), \
+                patch('install_desktop.subprocess.check_output', side_effect=lambda command, text: reports[command[-1]]):
+            self.assertEqual(minimum_macos(Path('Neden.app')), (27, 2))
 
 
 if __name__ == '__main__':

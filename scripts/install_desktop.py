@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import platform
 import plistlib
 import shutil
 import subprocess
@@ -169,16 +170,62 @@ def prepare_bundle(destination, release_notices=None):
     shutil.copy2(ROOT / "shared/fonts/LICENSE.txt", notices / "Inter-OFL.txt")
     shutil.copy2(ROOT / "docs/desktop/DEPENDENCIES.md", notices / "Dependencies.md")
     shutil.copy2(ROOT / "shared/icons/lucide/LICENSE", notices / "Lucide-ISC.txt")
-    identity = local_signing_identity()
+    sign_bundle(destination, local_signing_identity())
+    return revision
+
+
+def sign_bundle(bundle, identity):
+    """Sign every binary, framework, and the bundle itself, then verify the result."""
     if not identity:
         raise SystemExit("Configure NEDEN_SIGNING_IDENTITY before installing")
-    for binary in files:
+    frameworks = bundle / "Contents/Frameworks"
+    for binary in binaries(bundle):
         run("codesign", "--force", "--sign", identity, "--timestamp=none", binary)
     for framework in sorted(frameworks.glob("*.framework")):
         run("codesign", "--force", "--sign", identity, "--timestamp=none", framework)
-    run("codesign", "--force", "--sign", identity, "--identifier", BUNDLE_ID, "--timestamp=none", destination)
-    run("codesign", "--verify", "--deep", "--strict", destination)
+    run("codesign", "--force", "--sign", identity, "--identifier", BUNDLE_ID, "--timestamp=none", bundle)
+    run("codesign", "--verify", "--deep", "--strict", bundle)
     run(sys.executable, ROOT / "scripts/check_playback_licenses.py", frameworks)
+
+
+def version_tuple(text):
+    return tuple(int(part) for part in text.split("."))
+
+
+def minimum_macos(bundle):
+    """Return the highest macOS version any binary in the bundle requires."""
+    highest = (0,)
+    for binary in binaries(bundle):
+        load_commands = subprocess.check_output(["otool", "-l", str(binary)], text=True).splitlines()
+        for line in load_commands:
+            fields = line.split()
+            if len(fields) == 2 and fields[0] == "minos":
+                highest = max(highest, version_tuple(fields[1]))
+    return highest
+
+
+def check_prebuilt(bundle, repository=ROOT, host_version=None):
+    """Accept a bundle packaged elsewhere only when it was built from this checkout's exact HEAD."""
+    info_path = bundle / "Contents/Info.plist"
+    if bundle.is_symlink() or not info_path.is_file():
+        raise SystemExit(f"{bundle} is not a packaged Neden app")
+    info = plistlib.loads(info_path.read_bytes())
+    if info.get("CFBundleIdentifier") != BUNDLE_ID:
+        raise SystemExit(f"{bundle} is not Neden ({info.get('CFBundleIdentifier')})")
+    revision = info.get("NedenSourceRevision", "")
+    if not revision or revision.endswith("-dirty"):
+        raise SystemExit(f"Prebuilt app has no clean source revision ({revision or 'none'})")
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repository, text=True).strip()
+    built = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}"],
+                           cwd=repository, capture_output=True, text=True, check=False).stdout.strip()
+    if built != head:
+        raise SystemExit(f"Prebuilt app is from {revision}, but this checkout is at {head[:12]}")
+    if host_version is None:
+        host_version = version_tuple(platform.mac_ver()[0])
+    required = minimum_macos(bundle)
+    if required > host_version:
+        needed = ".".join(str(part) for part in required)
+        raise SystemExit(f"Prebuilt app needs macOS {needed}; this Mac runs an older version")
     return revision
 
 
@@ -221,24 +268,62 @@ def validate_install_destination(destination, identity):
                              "certificate before updating, or choose a separate --destination for an ad hoc build.")
 
 
+def package(directory):
+    """Build, test, and package the app for another Mac to sign and install with --prebuilt."""
+    output = directory.expanduser().absolute() / "Neden.app"
+    if output.exists():
+        raise SystemExit(f"{output} already exists")
+    if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT):
+        raise SystemExit("Commit or stash changes first; --prebuilt accepts only packages from a clean checkout")
+    run("sh", ROOT / "scripts/desktop.sh", "test")
+    run("cmake", "--build", ROOT / "build/desktop", "--target", "NedenQt_qmllint")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    (ROOT / ".cache").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="neden-package-", dir=ROOT / ".cache") as staging:
+        staged = Path(staging) / "Neden.app"
+        revision = prepare_bundle(staged)
+        run("ditto", staged, output)
+    print(f"Packaged {output} from source {revision}.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-launch", action="store_true", help="Install without opening the app")
     parser.add_argument("--destination", type=Path, default=Path("/Applications/Neden.app"),
                         help="Destination app bundle, for example ~/Applications/Neden.app")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--package", type=Path, metavar="DIRECTORY",
+                        help="Build, test, and package the app as DIRECTORY/Neden.app without installing it")
+    source.add_argument("--prebuilt", type=Path, metavar="APP",
+                        help="Skip the build: re-sign and install an app that --package built from this checkout's HEAD")
     args = parser.parse_args()
     if sys.platform != "darwin":
         raise SystemExit("This installer is for macOS")
+    if args.package:
+        package(args.package)
+        return
 
-    # 1. Build and run the checks before touching the installed version.
-    run("sh", ROOT / "scripts/desktop.sh", "test")
-    run("cmake", "--build", ROOT / "build/desktop", "--target", "NedenQt_qmllint")
+    # 1. Build and run the checks, or accept a package built and checked from this exact revision,
+    #    before touching the installed version.
     destination = args.destination.expanduser().absolute()
-    validate_install_destination(destination, local_signing_identity())
+    identity = local_signing_identity()
+    if args.prebuilt:
+        prebuilt = args.prebuilt.expanduser().absolute()
+        check_prebuilt(prebuilt)
+    else:
+        run("sh", ROOT / "scripts/desktop.sh", "test")
+        run("cmake", "--build", ROOT / "build/desktop", "--target", "NedenQt_qmllint")
+    validate_install_destination(destination, identity)
     destination.parent.mkdir(parents=True, exist_ok=True)
+    (ROOT / ".cache").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="neden-install-", dir=ROOT / ".cache") as staging:
         staged = Path(staging) / "Neden.app"
-        revision = prepare_bundle(staged)
+        if args.prebuilt:
+            run("ditto", prebuilt, staged)
+            revision = check_prebuilt(staged)
+            sign_bundle(staged, identity)
+        else:
+            revision = prepare_bundle(staged)
 
         # 2. Stage on the destination volume and retain the old app until replacement succeeds.
         with tempfile.TemporaryDirectory(prefix=".neden-update-", dir=destination.parent) as update:
