@@ -134,17 +134,14 @@ QList<Part> joinGlossPieces(const QList<Part> &parts, bool turkic) {
     return joined;
 }
 
-bool fusedSuffix(const Part &part, bool turkic) {
+bool fusedSuffix(const Part &part, const Part *next, bool turkic) {
     if (part.kind != "suffix")
         return false;
     const auto text = fold(part.text, turkic);
     if (suffixShape(text))
         return false;
-    static const QSet<QString> roles{"suffix",  "ending", "filler", "buffer",   "link",
-                                     "linking", "stem",   "root",   "morpheme", "connector"};
-    auto words = contentWords(part.meaning);
-    words.removeIf([](const QString &word) { return roles.contains(word); });
-    if (words.size() < 2)
+    // A separate ğ link can finish a softened suffix without changing how it aligns.
+    if (next && next->kind == "link" && next->text.front().toLower() == u'ğ' && suffixShape(text + u'ğ'))
         return false;
     for (qsizetype i = 1; i < text.size(); ++i) {
         if (suffixShape(text.left(i)) && suffixShape(text.mid(i)))
@@ -250,7 +247,8 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
         parsed.append({text, meaning, kind});
     }
     const bool turkic = evidence.contains(u'İ') || evidence.contains(u'ı');
-    static const QSet<QString> frozen{"vallahi", "valla", "vallaha", "billahi", "hiçbir", "değil"};
+    static const QSet<QString> frozen{"vallahi",    "valla", "vallaha", "billahi", "hiçbir", "değil", "işte",
+                                      "birdenbire", "neyse", "yanlış",  "ısmarla", "yoğun",  "diye"};
     if (frozen.contains(fold(QString(spelling).remove(nonLetters), turkic)))
         return {};
 
@@ -261,8 +259,9 @@ QVariantList GlossParts::validated(const QString &word, const QJsonValue &value)
         if (previous.kind != "link" && part.kind != "link" && sameMeaning(previous, part))
             return {};
     }
-    for (const auto &part : parsed) {
-        if (fusedSuffix(part, turkic))
+    for (qsizetype i = 0; i < parsed.size(); ++i) {
+        const auto *next = i + 1 < parsed.size() ? &parsed.at(i + 1) : nullptr;
+        if (fusedSuffix(parsed.at(i), next, turkic))
             return {};
     }
     if (parsed.size() < 2)

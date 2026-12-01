@@ -137,6 +137,18 @@ private slots:
         row("frozen interjection", "Vallahi", R"([["Vallah","by God","stem"],["i","emphasis","suffix"]])");
         row("frozen compound", "Hiçbir", R"([["Hiç","none","stem"],["bir","one","suffix"]])");
         row("frozen negative", "değil", R"([["değ","not","stem"],["il","ending","suffix"]])");
+        row("frozen işte", "işte", R"([["iş","work","stem"],["te","at","suffix"]])");
+        row("frozen birdenbire", "birdenbire",
+            R"([["birden","suddenly","stem"],["bir","one","suffix"],["e","to","suffix"]])");
+        row("frozen neyse", "Neyse", R"([["Ne","what","stem"],["yse","anyway","suffix"]])");
+        row("frozen yanlış", "yanlış", R"([["yan","side","stem"],["lış","wrong","suffix"]])");
+        row("frozen ısmarla", "ısmarla", R"([["ısmar","order","stem"],["la","with","suffix"]])");
+        row("frozen yoğun", "yoğun", R"([["yoğ","dense","stem"],["un","your","suffix"]])");
+        row("frozen diye", "diye", R"([["di","say","stem"],["ye","by","suffix"]])");
+        const auto isten = R"([["iş","work","stem"],["ten","from","suffix"]])";
+        row("suffixed iş still gets a row", "işten", isten, isten);
+        const auto yanlislik = R"([["yanlış","wrong","stem"],["lık","ness","suffix"]])";
+        row("suffixed yanlış still gets a row", "yanlışlık", yanlislik, yanlislik);
         row("join stems and keep the first meaning", "Anneannemi",
             R"([["Anne","grandmother","stem"],["anne","Grandmother","stem"],["m","my","suffix"],["i","object","suffix"]])",
             R"([["Anneanne","grandmother","stem"],["m","my","suffix"],["i","object","suffix"]])");
@@ -165,11 +177,18 @@ private slots:
         row("fused person and negation", "gelmem", R"([["gel","come","stem"],["mem","I not","suffix"]])");
         row("fused negation and present", "konuşmuyor",
             R"json([["konuş","speak","stem"],["muyor","not (present)","suffix"]])json");
-        const auto future = R"([["dön","return","stem"],["e","will","suffix"],["cek","future","suffix"]])";
-        row("non-shape with one content word", "dönecek", future, future);
-        const auto withRole =
-            R"([["dön","return","stem"],["e","will","suffix"],["cek","the future ending","suffix"]])";
-        row("role words do not count", "dönecek", withRole, withRole);
+        row("fused suffix with a one-word gloss", "dönecek",
+            R"([["dön","return","stem"],["e","will","suffix"],["cek","future","suffix"]])");
+        row("future suffix joins before the fused check", "dönecek",
+            R"([["dön","return","stem"],["e","future","suffix"],["cek","future","suffix"]])",
+            R"([["dön","return","stem"],["ecek","future","suffix"]])");
+        row("fused past and person glossed as person", "düşünmemiştim",
+            R"([["düşün","think","stem"],["me","not","suffix"],["miş","past","suffix"],["tim","I","suffix"]])");
+        row("fused conditional and person glossed as conditional", "yitirmezsek",
+            R"([["yitir","lose","stem"],["me","not","suffix"],["z","we","suffix"],["sek","if","suffix"]])");
+        const auto withSoftLink =
+            R"([ ["gel","come","stem"],["ece","future","suffix"],["ğ","link","link"],["i","its","suffix"] ])";
+        row("separate soft link completes a suffix shape", "geleceği", withSoftLink, withSoftLink);
         const auto withLink =
             R"([["kız","girl","stem"],["ı","my","suffix"],["n","buffer","link"],["ı","my","suffix"]])";
         row("link is a boundary", "kızını", withLink, withLink);
