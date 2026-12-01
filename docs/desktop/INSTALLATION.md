@@ -24,6 +24,22 @@ The choice remains in the local CMake cache. The installer refuses to replace a 
 
 Verify an update with `codesign --verify --deep --strict /Applications/Neden.app` and the `NedenSourceRevision` field in `Contents/Info.plist`. The field includes `-dirty` for uncommitted work. The installed bundle contains its runtime libraries and does not need the checkout at runtime. This is local development packaging; see [distribution requirements](DEPENDENCIES.md) before sharing binaries.
 
+### Building on one Mac and installing on another
+
+A slower Mac can install a package that a faster Mac built and tested. On the build Mac, from a clean checkout:
+
+```sh
+python3 scripts/install_desktop.py --package /path/to/package-directory
+```
+
+This runs the same tests and QML lint and writes `Neden.app` into that directory without installing it. Copy the bundle to the other Mac (keeping its symbolic links, for example with `rsync -a`), check out the same commit there, and run:
+
+```sh
+python3 scripts/install_desktop.py --no-launch --prebuilt /path/to/Neden.app
+```
+
+This skips the build. It accepts the bundle only when its `NedenSourceRevision` is that checkout's exact HEAD and none of its binaries needs a newer macOS than the installing Mac runs. It then re-signs every binary with the installing Mac's configured identity and replaces the installed app as described above, so the signing certificate never leaves that Mac.
+
 ## Normal use
 
 Open Neden and choose **Open video** (Command–O). Use the **Primary** and **Secondary** track pickers above the transcript (choose **Load subtitle file…**), or **Subtitles → Load primary track…** and **Load secondary track…** to load two independent UTF-8 SRT or WebVTT files. Both appear together over the video; both tracks are selectable, and the primary track is searchable. Each video remembers its own primary and secondary files and reloads them in the same roles when resumed. No fixed language pair is imposed. If a file has moved or its drive is disconnected, the other track and video still load; reconnect the drive or choose a replacement. The saved association is retained until replaced.
