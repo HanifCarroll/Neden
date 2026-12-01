@@ -13,7 +13,7 @@ const QString explanationInstructions = QStringLiteral(
     "Return JSON with fields in this order: translationHeading, breakdownHeading, translation, breakdown, "
     "alignment. Write short headings and all learner-facing text in explanationLanguage. translation is one "
     "natural string with spaces and punctuation; translate a fragment as a fragment. "
-    "breakdown is an array of {word, text, optional parts, optional note}, one entry per spoken word in "
+    "breakdown is an array of {word, text, parts, optional note}, one entry per spoken word in "
     "source order, including pronouns, particles, conjunctions, and spoken names. Ignore bracketed speaker "
     "labels. Segment scripts without spaces into lexical words. Copy the exact source spelling in word; "
     "text gives its short contextual meaning. Name a differing dictionary form after the meaning unless "

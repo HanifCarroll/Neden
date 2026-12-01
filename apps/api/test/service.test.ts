@@ -106,9 +106,13 @@ describe("request boundary", () => {
       { operation: "explain", explanationFormat: "aligned", context: evidence },
     ]) {
       const system = providerBody(studyRequest.parse(request)).messages[0].content;
+      if (request.operation === "explain") {
+        expect(system).toContain("{word, text, parts, optional note}");
+        expect(system).toContain("Give every breakdown entry parts. For a word without suffixes, parts is []. For a suffixed word, parts is 2–12");
+      }
       expect(system).toContain("Never merge suffixes");
       expect(system).toContain("Never list suffix variants in a meaning.");
-      expect(system).toContain("spell the word exactly, letter for letter");
+      expect(system).toContain("letter for letter. Copy each part's letters from the word itself, never from the dictionary form, even when a sound changes: kitabı starts with kitab (not kitap), gidiyor with gid (not git), şehri with şehr (not şehir), başlıyor splits as başl + ıyor, and yapacağım has acağ (not acak). Keep a name's apostrophe on the stem: İstanbul' + da. A word counts as suffixed whenever any ending is attached, including pronouns, place words and very common words: benim is ben + im, bizim is biz + im, burada is bura + da, önde is ön + de, olur is ol + ur, demek is de + mek. Short verbs and derived words count too: geldi is gel + di, aldım is al + dı + m, evli is ev + li, balıkçı is balık + çı. Write each suffix once; the parts together have exactly the word's letters, no more. After a vowel, your is only n, a suffix, not a link: kafan is kafa + n (your), kafanı is kafa + n (your) + ı (object). Each meaning gives one sense in plain words: no slash, no second option, and no English suffix such as -ing or -less.");
       for (const [example, parts] of Object.entries(splits)) {
         expect(system).toContain(`${example}: ${JSON.stringify(parts)}`);
       }

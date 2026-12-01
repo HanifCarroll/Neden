@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QString>
 #include <QUrl>
 
@@ -10,9 +11,10 @@
 // shown while streaming; unfinished escapes or objects never become UI text.
 namespace ExplanationResponse {
 namespace {
-qsizetype valueEnd(const QString &text, qsizetype start) {
+qsizetype valueEnd(QStringView text, qsizetype start, bool matchDelimiters = false) {
     bool quoted = false, escaped = false;
     int depth = 0;
+    QList<QChar> closers;
     for (qsizetype position = start; position < text.size(); ++position) {
         const QChar character = text.at(position);
         if (quoted) {
@@ -23,19 +25,64 @@ qsizetype valueEnd(const QString &text, qsizetype start) {
                 if (!depth) return position + 1;
             }
         } else if (character == '"') quoted = true;
-        else if (character == '{' || character == '[') ++depth;
-        else if (character == '}' || character == ']') {
+        else if (character == '{' || character == '[') {
+            ++depth;
+            if (matchDelimiters)
+                closers.append(character == '{' ? u'}' : u']');
+        } else if (character == '}' || character == ']') {
+            if (matchDelimiters) {
+                if (closers.isEmpty() || closers.last() != character)
+                    continue;
+                closers.removeLast();
+            }
             if (--depth == 0) return position + 1;
         }
     }
     return -1;
 }
-void skipSpace(const QString &text, qsizetype &position) {
+void skipSpace(QStringView text, qsizetype &position) {
     while (position < text.size() && text.at(position).isSpace()) ++position;
 }
 QJsonValue decodeValue(const QString &value) {
     const auto array = QJsonDocument::fromJson(("[" + value + "]").toUtf8()).array();
     return array.isEmpty() ? QJsonValue() : array.first();
+}
+QJsonArray availableItems(const QString &text, qsizetype position, qsizetype recoveryEnd) {
+    static const QRegularExpression entryStart("\\{\\s*\"(?:word|text|parts|note)\"\\s*:");
+    const bool recovering = recoveryEnd >= 0;
+    const auto region = QStringView(text).left(recovering ? recoveryEnd : text.size());
+    QJsonArray items;
+    while (position < region.size()) {
+        skipSpace(region, position);
+        if (position >= region.size())
+            break;
+        const auto end = region.at(position) == '{' ? valueEnd(region, position) : -1;
+        if (end >= 0) {
+            const auto item = decodeValue(text.mid(position, end - position));
+            if (item.isObject()) {
+                const auto object = item.toObject();
+                if (!recovering ||
+                    (!object.contains("kind") && !object.value("word").toString().trimmed().isEmpty() &&
+                     !object.value("text").toString().trimmed().isEmpty()))
+                    items.append(item);
+                position = end;
+                skipSpace(region, position);
+                if (position < region.size() && region.at(position) == ',')
+                    ++position;
+                else if (!recovering)
+                    break;
+                continue;
+            }
+        }
+        if (!recovering)
+            break;
+        // A broken quote defeats balanced scanning. Resume at a possible entry, never outside this array.
+        const auto next = entryStart.match(text, position + 1);
+        if (!next.hasMatch() || next.capturedEnd() > region.size())
+            break;
+        position = next.capturedStart();
+    }
+    return items;
 }
 QJsonObject availableFields(const QString &text) {
     const auto complete = QJsonDocument::fromJson(text.toUtf8());
@@ -54,28 +101,25 @@ QJsonObject availableFields(const QString &text) {
         skipSpace(text, position);
         if (position >= text.size()) break;
         const auto end = valueEnd(text, position);
-        if (end < 0) {
-            if (text.at(position) == '[') {
-                QJsonArray items;
-                ++position;
-                while (position < text.size()) {
-                    skipSpace(text, position);
-                    if (position >= text.size() || text.at(position) != '{') break;
-                    const auto itemEnd = valueEnd(text, position);
-                    if (itemEnd < 0) break;
-                    const auto item = decodeValue(text.mid(position, itemEnd - position));
-                    if (!item.isObject()) break;
-                    items.append(item);
-                    position = itemEnd;
-                    skipSpace(text, position);
-                    if (position >= text.size() || text.at(position++) != ',') break;
-                }
-                fields.insert(key, items);
-            }
-            break;
+        const auto value = end < 0 ? QJsonValue() : decodeValue(text.mid(position, end - position));
+        const bool array = text.at(position) == '[';
+        auto next = end;
+        qsizetype recoveryEnd = -1;
+        if (array && key == "breakdown" && !value.isArray()) {
+            static const QRegularExpression boundary("\"(?:alignment|translationHeading)\"\\s*:");
+            // A stray closer can fool the depth count; a broken quote may hide the end entirely.
+            const auto closedEnd = end < 0 ? -1 : valueEnd(text, position, true);
+            recoveryEnd = closedEnd >= 0 ? closedEnd : boundary.match(text, position + 1).capturedStart();
+            if (recoveryEnd >= 0)
+                next = closedEnd;
         }
-        fields.insert(key, decodeValue(text.mid(position, end - position)));
-        position = end;
+        if (array && (end < 0 || recoveryEnd >= 0))
+            fields.insert(key, availableItems(text, position + 1, recoveryEnd));
+        else if (end >= 0)
+            fields.insert(key, value);
+        if (next < 0)
+            break;
+        position = next;
         skipSpace(text, position);
         if (position >= text.size() || text.at(position++) != ',') break;
     }
@@ -93,11 +137,12 @@ QString escapedMarkdown(const QString &text) {
 struct BreakdownEntry {
     QString word, text, note;
     QVariantList parts;
+    bool rejectedParts;
 };
 
-QList<BreakdownEntry> readBreakdown(const QJsonObject &fields) {
+QList<BreakdownEntry> readBreakdown(const QJsonArray &breakdown) {
     QList<BreakdownEntry> entries;
-    for (const auto &value : fields.value("breakdown").toArray()) {
+    for (const auto &value : breakdown) {
         const auto entry = value.toObject();
         const auto word = entry.value("word").toString();
         const auto text = entry.value("text").toString();
@@ -107,24 +152,44 @@ QList<BreakdownEntry> readBreakdown(const QJsonObject &fields) {
         if (!containsWord || text.isEmpty())
             continue;
         const auto note = entry.value("note").toString().simplified();
-        entries.append({word, text, note.size() <= 240 ? note : QString(),
-                        GlossParts::validated(word, entry.value("parts"))});
+        const auto rawParts = entry.value("parts");
+        const auto parts = GlossParts::displayed(word, rawParts);
+        entries.append({word, text, note.size() <= 240 ? note : QString(), parts,
+                        !rawParts.toArray().isEmpty() && parts.isEmpty()});
     }
     return entries;
 }
 } // namespace
 
-QVariantList breakdownEntries(const QString &response) {
+QJsonArray breakdownItems(const QString &response) {
     const auto text = response.trimmed();
-    if (!text.startsWith('{'))
-        return {};
+    return text.startsWith('{') ? availableFields(text.left(65536)).value("breakdown").toArray()
+                                : QJsonArray{};
+}
+
+QStringList rejectedGlossWords(const QString &response) {
+    QStringList words;
+    for (const auto &entry : readBreakdown(breakdownItems(response))) {
+        if (!entry.rejectedParts || entry.word.size() > 100)
+            continue;
+        const auto spelling = GlossParts::letterSpan(entry.word);
+        if (!spelling.isEmpty() && !words.contains(spelling))
+            words.append(spelling);
+    }
+    return words;
+}
+
+QVariantList breakdownEntries(const QString &response, const GlossRows &repaired) {
     QVariantList entries;
     bool needsRows = false;
-    for (const auto &entry : readBreakdown(availableFields(text.left(65536)))) {
-        needsRows |= !entry.parts.isEmpty() || !entry.note.isEmpty();
+    for (const auto &entry : readBreakdown(breakdownItems(response))) {
+        const auto parts = entry.rejectedParts && entry.word.size() <= 100 && !repaired.isEmpty()
+                               ? repaired.value(GlossParts::letterSpan(entry.word))
+                               : entry.parts;
+        needsRows |= !parts.isEmpty() || !entry.note.isEmpty();
         const auto heading = "<b>" + entry.word.toHtmlEscaped() + "</b> — " + entry.text.toHtmlEscaped();
-        entries.append(QVariantMap{
-            {"word", entry.word}, {"heading", heading}, {"note", entry.note}, {"parts", entry.parts}});
+        entries.append(
+            QVariantMap{{"word", entry.word}, {"heading", heading}, {"note", entry.note}, {"parts", parts}});
     }
     return needsRows ? entries : QVariantList();
 }
@@ -162,7 +227,7 @@ QString markdown(const QString &response, bool includeReferences) {
     }
     if (!breakdown.isEmpty()) {
         result += "### " + escapedMarkdown(fields.value("breakdownHeading").toString("Breakdown")) + "\n\n";
-        for (const auto &entry : readBreakdown(fields)) {
+        for (const auto &entry : readBreakdown(breakdown)) {
             result += "- **" + escapedMarkdown(entry.word) + "** — " + escapedMarkdown(entry.text);
             if (!includeReferences && !entry.parts.isEmpty()) {
                 QStringList glosses;

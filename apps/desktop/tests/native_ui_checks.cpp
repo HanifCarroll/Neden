@@ -60,6 +60,7 @@ public:
     QString explanationResponse = "### Natural meaning\nI became absorbed.";
     QJsonObject wordOverrides;
     bool holdFirstWordBatch = false;
+    bool holdWholeWordBatch = false;
     QPointer<QTcpSocket> heldWordBatch;
     QByteArray wordBatchTail;
 
@@ -121,9 +122,11 @@ public:
                     if (holdFirstWordBatch && !entries.isEmpty()) {
                         holdFirstWordBatch = false;
                         const QByteArray first =
-                            "{\"entries\":[" +
-                            QJsonDocument(entries.first().toObject()).toJson(QJsonDocument::Compact);
-                        answer = frame(first);
+                            holdWholeWordBatch ? QByteArray{}
+                                               : "{\"entries\":[" + QJsonDocument(entries.first().toObject())
+                                                                        .toJson(QJsonDocument::Compact);
+                        if (!first.isEmpty())
+                            answer = frame(first);
                         wordBatchTail = frame(content.mid(first.size()), "stop") + "data: [DONE]\n\n";
                         heldWordBatch = socket;
                         socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
@@ -588,6 +591,99 @@ private slots:
         QCOMPARE(server.requests, 2);
     }
 
+    void captureSoundChangeGloss() {
+        if (!qEnvironmentVariableIsSet("NEDEN_GLOSS_PROOF") ||
+            !qEnvironmentVariableIsSet("NEDEN_CHECK_HEADLESS"))
+            QSKIP("Opt-in offscreen capture of the sound-change gloss fixture.");
+        const bool baseline = qEnvironmentVariableIsSet("NEDEN_GLOSS_BASELINE");
+        StudyResponseServer server;
+        server.explanationResponse =
+            R"json({"translationHeading":"Translation","breakdownHeading":"Breakdown",
+            "translation":"Take your book, we\u0027re going. We\u0027re leaving Istanbul.","breakdown":[
+                {"word":"Kitabını","text":"your book","note":"The book belongs to the listener.","parts":[["Kitap","book","stem"],["ı","your","suffix"],["n","link","link"],["ı","object","suffix"]]},
+                {"word":"al","text":"take"},
+                {"word":"gidiyoruz","text":"we are leaving","parts":[["git","go","stem"],["iyor","progressive","suffix"],["uz","we","suffix"]]},
+                {"word":"İstanbul\u0027dan","text":"from Istanbul","parts":[["İstanbul","Istanbul","stem"],["dan","from","suffix"]]},
+                {"word":"çıkıyoruz","text":"we\u0027re leaving"}
+            ],"alignment":[{"text":"book","source":["Kitabını"]},{"text":"Istanbul","source":["İstanbul\u0027dan"]}]})json";
+        const auto entries = QJsonDocument::fromJson(server.explanationResponse.toUtf8())
+                                 .object()
+                                 .value("breakdown")
+                                 .toArray();
+        const auto verb = entries.at(2).toObject();
+        server.wordOverrides.insert("gidiyoruz", QJsonObject{{"meaning", verb.value("text")},
+                                                             {"partOfSpeech", "verb"},
+                                                             {"parts", verb.value("parts")}});
+        configureStudyResponses(server);
+        const auto media = QFINDTESTDATA("fixtures/white-smoke.mp4");
+        QVERIFY(!media.isEmpty());
+        QCOMPARE(mpv_set_property_string(playback->handle(), "vo", "null"), 0);
+        playback->attachVideoRenderer();
+        window->resize(1280, 820);
+        QSignalSpy mediaOpened(session.get(), &LearningSession::mediaOpened);
+        session->openVideo(QUrl::fromLocalFile(media));
+        QTRY_COMPARE(mediaOpened.count(), 1);
+        session->setPaused(true);
+        window->setProperty("showRecent", false);
+        window->setProperty("inspectorMode", 0);
+        const QString cue = "Kitabını al, gidiyoruz. İstanbul'dan çıkıyoruz.";
+        session->replaceCues({{0, 30000, cue, {}}});
+        QTRY_COMPARE(session->subtitle(), cue);
+        const auto item = [&](const QString &name) { return visualItem(window->contentItem(), name); };
+        auto *sidebar = item("learningInspector");
+        auto *subtitle = item("primarySubtitleText");
+        auto *card = item("wordMeaningCard");
+        QVERIFY(sidebar && subtitle && card);
+        QTRY_COMPARE(sidebar->property("reservedWidth").toDouble(), 0.0);
+        const auto point = [&] { return wordPoint(subtitle, cue.indexOf("gidiyoruz") + 2); };
+        QTRY_VERIFY(subtitle->isVisible() && !point().isNull() &&
+                    QRect(QPoint(), window->size()).contains(point()));
+        // Let the subtitle's deferred selection geometry settle after opening the video.
+        QTest::qWait(120);
+        const auto clickWord = [&] {
+            auto *editor = subtitle->property("editor").value<QQuickItem *>();
+            QVERIFY(editor && editor->contains(editor->mapFromScene(point())));
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point());
+        };
+        const auto frames = qEnvironmentVariable("NEDEN_GLOSS_FRAMES");
+        if (!baseline && !frames.isEmpty()) {
+            recordGlossFrames(frames, 90, [&](int frame) {
+                if (frame == 8)
+                    QTest::mouseMove(window, point());
+                if (frame == 20)
+                    clickWord();
+            });
+        } else {
+            QTest::mouseMove(window, point());
+            QTRY_VERIFY(item("primarySubtitleTextExplainButton")->isVisible());
+            clickWord();
+        }
+        QTRY_COMPARE(study->words()->state(), QString("complete"));
+        QCOMPARE(study->words()->word(), QString("gidiyoruz"));
+        const auto forms = [&](QQuickItem *row) {
+            QStringList text;
+            if (row) {
+                for (auto *part : shownGlossParts(row))
+                    text.append(visualItem(part, "glossForm")->property("text").toString());
+            }
+            return text;
+        };
+        QTRY_COMPARE(forms(item("wordGloss")), baseline ? QStringList{} : (QStringList{"gid", "iyor", "uz"}));
+        saveGlossProof(card, "gidiyoruz.png");
+
+        click("primarySubtitleTextExplainButton");
+        QTRY_COMPARE(study->explanation()->state(), QString("complete"));
+        QTRY_COMPARE(sidebar->property("revealProgress").toDouble(), 1.0);
+        QTRY_VERIFY(item("breakdownGloss-Kitabını") && item("breakdownGloss-İstanbul'dan"));
+        QTRY_COMPARE(forms(item("breakdownGloss-Kitabını")),
+                     baseline ? QStringList{} : (QStringList{"Kitab", "ı", "n", "ı"}));
+        QTRY_COMPARE(forms(item("breakdownGloss-İstanbul'dan")),
+                     baseline ? QStringList{} : (QStringList{"İstanbul'", "dan"}));
+        saveGlossProof(sidebar, "breakdown.png");
+    }
+
+    void captureRound2GlossRepairs();
+    void captureRound3Breakdown();
     void captureAtlas();
     void captureWebsiteScreenshots() {
         if (!qEnvironmentVariableIsSet("NEDEN_CAPTURE_WEBSITE"))
@@ -665,6 +761,9 @@ private slots:
                                          "sidebarShowsSuffixRowsAndKeepsAlignment",
                                          "wordCardShowsSuffixRowsDuringStreamingAndFromCache",
                                          "captureSuffixGlossClips",
+                                         "captureSoundChangeGloss",
+                                         "captureRound2GlossRepairs",
+                                         "captureRound3Breakdown",
                                          "helpDialogsKeepShortcutsIsolated",
                                          "wordCardSeparatesSensesFormsAndUses",
                                          "menusOpenOwnedDialogsAndBlockShortcuts",
@@ -3467,6 +3566,159 @@ private slots:
 
     void cleanupTestCase() { destroyWindow(); }
 };
+
+void NativeUiChecks::captureRound2GlossRepairs() {
+    if (!qEnvironmentVariableIsSet("NEDEN_GLOSS_PROOF") || !qEnvironmentVariableIsSet("NEDEN_CHECK_HEADLESS"))
+        QSKIP("Opt-in offscreen capture of the Round 2 suffix gloss fixtures.");
+    const bool baseline = qEnvironmentVariableIsSet("NEDEN_GLOSS_BASELINE");
+    StudyResponseServer server;
+    server.explanationResponse = R"({"translationHeading":"Translation","breakdownHeading":"Breakdown",
+        "translation":"Please raise your head.","breakdown":[
+            {"word":"Lütfen","text":"please","parts":[]},
+            {"word":"Kafanı","text":"your head","note":"The head belongs to the listener.",
+             "parts":[["Kafa","head","stem"],["n","your","suffix"],["ı","object","suffix"],["n","your","suffix"],["ı","object","suffix"]]},
+            {"word":"kaldır","text":"raise","parts":[]}
+        ],"alignment":[{"text":"head","source":["Kafanı"]}]})";
+    server.wordOverrides = QJsonDocument::fromJson(R"({
+        "istiyorsun":{"meaning":"you want","partOfSpeech":"verb",
+            "parts":[["iste","want","stem"],["i","buffer","link"],["yor","progressive","suffix"],["sun","you","suffix"]]},
+        "Kafanı":{"meaning":"your head","partOfSpeech":"noun",
+            "parts":[["Kafa","head","stem"],["n","your","suffix"],["ı","object","suffix"]]}
+    })")
+                               .object();
+    configureStudyResponses(server);
+    const auto media = QFINDTESTDATA("fixtures/white-smoke.mp4");
+    QVERIFY(!media.isEmpty());
+    QCOMPARE(mpv_set_property_string(playback->handle(), "vo", "null"), 0);
+    playback->attachVideoRenderer();
+    window->resize(1280, 820);
+    QSignalSpy mediaOpened(session.get(), &LearningSession::mediaOpened);
+    session->openVideo(QUrl::fromLocalFile(media));
+    QTRY_COMPARE(mediaOpened.count(), 1);
+    session->setPaused(true);
+    window->setProperty("showRecent", false);
+    window->setProperty("inspectorMode", 0);
+    const auto item = [&](const QString &name) { return visualItem(window->contentItem(), name); };
+    auto *card = item("wordMeaningCard");
+    auto *sidebar = item("learningInspector");
+    auto *subtitle = item("primarySubtitleText");
+    auto *explain = item("primarySubtitleTextExplainButton");
+    QVERIFY(card && sidebar && subtitle && explain);
+    QTRY_COMPARE(sidebar->property("reservedWidth").toDouble(), 0.0);
+    const auto forms = [&](const QString &name) {
+        QStringList text;
+        if (auto *row = item(name)) {
+            for (auto *part : shownGlossParts(row))
+                text.append(visualItem(part, "glossForm")->property("text").toString());
+        }
+        return text;
+    };
+    const QString wordCue = "Bunu gerçekten istiyorsun, değil mi?";
+    session->replaceCues({{0, 30000, wordCue, {}}});
+    QTRY_COMPARE(session->subtitle(), wordCue);
+    QTest::qWait(120); // The caption's hit geometry settles after the video opens.
+    const auto wordPointInCue = wordPoint(subtitle, wordCue.indexOf("istiyorsun") + 3);
+    auto *editor = subtitle->property("editor").value<QQuickItem *>();
+    QVERIFY(editor && editor->contains(editor->mapFromScene(wordPointInCue)));
+    QTest::mouseMove(window, wordPointInCue);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, wordPointInCue);
+    QTRY_COMPARE(study->words()->state(), QString("complete"));
+    QCOMPARE(study->words()->word(), QString("istiyorsun"));
+    QTRY_COMPARE(forms("wordGloss"), baseline ? QStringList{} : (QStringList{"ist", "i", "yor", "sun"}));
+    saveGlossProof(card, "istiyorsun.png");
+    session->closeWordCard(false);
+
+    const QString line = "Lütfen Kafanı kaldır.";
+    session->replaceCues({{0, 30000, line, {}}});
+    QTRY_COMPARE(session->subtitle(), line);
+    server.holdFirstWordBatch = true;
+    server.holdWholeWordBatch = true;
+    const auto hover = [&] { QTest::mouseMove(window, wordPoint(subtitle, line.indexOf("Kafanı") + 2)); };
+    const auto openExplanation = [&] {
+        QVERIFY(explain->isVisible());
+        const QPointF center(explain->width() / 2, explain->height() / 2);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, explain->mapToScene(center).toPoint());
+    };
+    const auto releaseRepair = [&] {
+        QVERIFY(server.heldWordBatch);
+        QCOMPARE(study->explanation()->state(), QString("complete"));
+        QVERIFY(forms("breakdownGloss-Kafanı").isEmpty());
+        server.finishWordBatch();
+    };
+    const auto frames = qEnvironmentVariable("NEDEN_GLOSS_FRAMES");
+    if (!baseline && !frames.isEmpty()) {
+        recordGlossFrames(frames, 120, [&](int frame) {
+            if (frame == 5)
+                hover();
+            if (frame == 15)
+                openExplanation();
+            if (frame == 55)
+                releaseRepair();
+        });
+    } else {
+        hover();
+        QTRY_VERIFY(explain->isVisible());
+        openExplanation();
+        if (!baseline) {
+            QTRY_VERIFY(server.heldWordBatch);
+            releaseRepair();
+        }
+    }
+    QTRY_COMPARE(study->explanation()->state(), QString("complete"));
+    QTRY_COMPARE(sidebar->property("revealProgress").toDouble(), 1.0);
+    QTRY_VERIFY(item("breakdownGloss-Kafanı"));
+    QTRY_COMPARE(forms("breakdownGloss-Kafanı"), baseline ? QStringList{} : (QStringList{"Kafa", "n", "ı"}));
+    QCOMPARE(server.wordRequests, baseline ? 1 : 2);
+    saveGlossProof(sidebar, "kafani-breakdown.png");
+}
+
+void NativeUiChecks::captureRound3Breakdown() {
+    if (!qEnvironmentVariableIsSet("NEDEN_GLOSS_PROOF") || !qEnvironmentVariableIsSet("NEDEN_CHECK_HEADLESS"))
+        QSKIP("Opt-in offscreen capture of Breakdown recovery.");
+    const bool baseline = qEnvironmentVariableIsSet("NEDEN_GLOSS_BASELINE");
+    StudyResponseServer server;
+    server.explanationResponse = R"({"translationHeading":"Translation","breakdownHeading":"Breakdown",
+        "translation":"I'll stay at home a little longer. We'll talk in the garden.","breakdown":[
+            {"word":"Evde","text":"at home","parts":[["Ev","home","stem"],["de","at","suffix"]]},
+            {"word":"biraz","text":"a little","parts":[]},
+            {"word":"daha","text":"longer","parts":[],"note":"How much longer.},
+            {"word":"kalacağım","text":"I will stay","parts":[["kal","stay","stem"],["acağ","future","suffix"],["ım","I","suffix"]]},
+            {"word":"Bahçede","text":"in the garden","parts":[["Bahçe","garden","stem"],["de","in","suffix"]]},
+            {"word":"konuşuruz","text":"we'll talk","parts":[["konuş","talk","stem"],["ur","aorist","suffix"],["uz","we","suffix"]]}
+        ],"alignment":[{"text":"home","source":["Evde"]}]})";
+    configureStudyResponses(server);
+    const auto media = QFINDTESTDATA("fixtures/white-smoke.mp4");
+    QVERIFY(!media.isEmpty());
+    QCOMPARE(mpv_set_property_string(playback->handle(), "vo", "null"), 0);
+    playback->attachVideoRenderer();
+    window->resize(1280, 1020);
+    QSignalSpy mediaOpened(session.get(), &LearningSession::mediaOpened);
+    session->openVideo(QUrl::fromLocalFile(media));
+    QTRY_COMPARE(mediaOpened.count(), 1);
+    session->setPaused(true);
+    window->setProperty("showRecent", false);
+    const QString cue = "Evde biraz daha kalacağım. Bahçede konuşuruz.";
+    session->replaceCues({{0, 30000, cue, {}}});
+    QTRY_COMPARE(session->subtitle(), cue);
+    session->explainCue();
+    auto *explanation = study->explanation();
+    QTRY_COMPARE(explanation->state(), QString("incomplete"));
+    QStringList words;
+    for (const auto &entry : explanation->turns().first().toMap().value("breakdown").toList())
+        words.append(entry.toMap().value("word").toString());
+    QCOMPARE(words, baseline ? (QStringList{"Evde", "biraz"})
+                             : (QStringList{"Evde", "biraz", "kalacağım", "Bahçede", "konuşuruz"}));
+    auto *sidebar = visualItem(window->contentItem(), "learningInspector");
+    QVERIFY(sidebar);
+    QTRY_COMPARE(sidebar->property("revealProgress").toDouble(), 1.0);
+    if (!baseline) {
+        auto *row = visualItem(sidebar, "breakdownGloss-kalacağım");
+        QVERIFY(row);
+        QTRY_COMPARE(shownGlossParts(row).size(), 3);
+    }
+    QCOMPARE(server.requests, 1);
+    saveGlossProof(sidebar, "breakdown.png");
+}
 
 #include "atlas/capture.inc"
 

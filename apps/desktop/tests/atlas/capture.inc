@@ -218,10 +218,30 @@ void NativeUiChecks::captureAtlas() {
     const auto word = [&] { return wordPoint(subtitle, cue.indexOf("dalmışım") + 2); };
     study->account()->setEnabled(false);
     configureStudyResponses(server);
-    server.explanationResponse = "### Natural meaning\nI got absorbed in the TV.\n\n"
-                                 "### Breakdown\n- **Ben** — I.\n- **televizyona** — in the TV.\n"
-                                 "- **dalmışım** — I got engrossed (and only realized afterward).\n- **ya** "
-                                 "— adds conversational emphasis.";
+    const auto verbParts =
+        QJsonArray{QJsonArray{"dal", "get absorbed", "stem"}, QJsonArray{"mış", "inferred past", "suffix"},
+                   QJsonArray{"ı", "I", "suffix"}, QJsonArray{"m", "I", "suffix"}};
+    server.wordOverrides.insert(
+        "dalmışım",
+        QJsonObject{{"meaning", "I became absorbed"}, {"partOfSpeech", "verb"}, {"parts", verbParts}});
+    auto rejectedVerbParts = verbParts;
+    rejectedVerbParts.append(QJsonArray{"ım", "I", "suffix"});
+    server.explanationResponse = QString::fromUtf8(
+        QJsonDocument(
+            QJsonObject{{"translationHeading", "Natural meaning"},
+                        {"breakdownHeading", "Breakdown"},
+                        {"translation", "I got absorbed in the TV."},
+                        {"breakdown",
+                         QJsonArray{QJsonObject{{"word", "Ben"}, {"text", "I"}},
+                                    QJsonObject{{"word", "televizyona"}, {"text", "in the TV"}},
+                                    QJsonObject{{"word", "dalmışım"},
+                                                {"text", "I got engrossed"},
+                                                {"parts", rejectedVerbParts},
+                                                {"note", "The speaker only realized it afterward."}},
+                                    QJsonObject{{"word", "ya"}, {"text", "adds conversational emphasis"}}}},
+                        {"alignment",
+                         QJsonArray{QJsonObject{{"text", "absorbed"}, {"source", QJsonArray{"dalmışım"}}}}}})
+            .toJson(QJsonDocument::Compact));
     QTest::mouseMove(window, word());
     QTRY_VERIFY(visualItem(subtitle, "subtitleWordHover") && explain->isVisible());
     QCOMPARE(server.requests, 0);
@@ -233,6 +253,7 @@ void NativeUiChecks::captureAtlas() {
         return;
     QTRY_COMPARE(study->words()->state(), QString("complete"));
     QCOMPARE(study->words()->word(), QString("dalmışım"));
+    QTRY_VERIFY(item("wordGloss") && shownGlossParts(item("wordGloss")).size() == 3);
     if (snap("word-lookup"))
         return;
     click("wordDetailsButton");
@@ -242,10 +263,14 @@ void NativeUiChecks::captureAtlas() {
     click("closeWordCardButton");
     QTest::mouseMove(window, word());
     QTRY_VERIFY(explain->isVisible());
+    const auto wordRequestsBeforeExplanation = server.wordRequests;
     click("primarySubtitleTextExplainButton");
     QTRY_COMPARE(study->explanation()->state(), QString("complete"));
     QTRY_COMPARE(sidebar->property("revealProgress").toDouble(), 1.0);
     QCOMPARE(study->explanation()->subject(), cue);
+    QTRY_VERIFY(item("breakdownGloss-dalmışım") &&
+                shownGlossParts(item("breakdownGloss-dalmışım")).size() == 3);
+    QCOMPARE(server.wordRequests, wordRequestsBeforeExplanation);
     if (snap("explain-line"))
         return;
     server.explanationResponse = "**-mış** presents the realization as indirect. Here, the speaker notices "

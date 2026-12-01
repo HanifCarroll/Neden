@@ -3,10 +3,14 @@
 #include "explanation_response.h"
 #include "explanation_stream.h"
 #include "study_target.h"
+#include "word_batch.h"
 #include <optional>
 #include "app_settings.h"
 #include "ai_client.h"
 #include <QPointer>
+
+class WordLookup;
+
 class ExplanationSession : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -24,7 +28,7 @@ public:
     QString answer() const { return ExplanationResponse::markdown(answerText, false); }
     QString subject() const { return subjectText; }
     QString sourceCue() const { return subjectContext; }
-    QVariantList turns() const { return conversation.turns(); }
+    QVariantList turns() const;
     QString state() const { return requestState; }
     QString message() const { return statusText; }
     const std::optional<StudyTarget> &target() const { return activeTarget; }
@@ -37,6 +41,7 @@ public:
     Q_INVOKABLE void stop();
     void invalidateContext();
     void setHostedAccount(HostedAccount *account) { aiClient.setHostedAccount(account); }
+    void setWordLookup(const WordLookup &lookup) { wordLookup = &lookup; }
 signals:
     void changed();
     void replyStarted();
@@ -46,6 +51,9 @@ private:
     void begin(const StudyTarget &target, const QJsonObject &context);
     void launchConversation(bool fallback = false);
     void consumeEvents();
+    void repairBreakdown();
+    void consumeGlossRepair();
+    void stopGlossRepair();
     void setMessage(const QString &message) {
         statusText = message;
         emit changed();
@@ -54,6 +62,10 @@ private:
     AiClient aiClient;
     QString alternateEndpoint;
     QPointer<QNetworkReply> aiReply;
+    const WordLookup *wordLookup = nullptr;
+    QPointer<QNetworkReply> glossReply;
+    WordBatch glossBatch;
+    ExplanationResponse::GlossRows repairedGlosses;
     QByteArray pendingEvents;
     ExplanationStream stream;
     QString answerText, subjectText, subjectContext, requestState = "idle",

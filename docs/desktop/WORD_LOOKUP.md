@@ -6,10 +6,11 @@ arriving. Clicking another word in that cue shares the request or reads the cach
 Each card initially shows the word, its part of speech, its own meaning, and a
 stem/suffix gloss row when the response contains validated parts. A completed
 stream entry is enough to show the row; it also survives cache hits and Details.
-The word-line response must include `parts` on every entry. An empty or invalid
-array shows the card without a row and is not retried. If an entry omits `parts`,
-request that word alone when selected. If the individual answer also omits
-`parts`, keep its meaning without a row. Details fetches morphology, expression
+The word-line response must include `parts` on every entry. An explicitly empty
+array shows no row and is not retried. If an entry omits `parts`, request that
+word alone when selected. A rejected nonempty array also gets one request for
+that word while the batch's meaning stays visible. If the retry gives no valid
+row, keep showing the card without one. Details fetches morphology, expression
 context, and distinct senses on demand.
 
 The memory-only cache holds 64 cue contexts. Keys include the clicked track, cue
@@ -36,9 +37,19 @@ object. Their translation and breakdown cover that selection; the whole cue and
 nearby subtitles supply interpretation evidence. “Explain line” still explicitly
 selects the full cue. Breakdown entries show the exact suffixes, each with a
 short label in the explanation language. An optional note adds context, not a
-second explanation of the suffixes. The sidebar omits invalid or absent parts
-without dropping the entry. Flashcards and line lookup history retain Markdown
-with the parts written inline. Word lookup history includes `result.parts` only
+second explanation of the suffixes. The translation and Breakdown do not wait
+for gloss repairs. After the initial answer finishes, the sidebar fills rejected
+nonempty rows from the same cue's word cache, then requests up to 12 remaining
+words in one word batch. Empty or missing arrays do not trigger a retry, and a
+failed retry leaves the entry without a row or an error.
+
+Both views use the word's letters, ignoring surrounding punctuation. They accept
+Turkish compound stems, particles with endings, and documented stem spelling
+changes before vowel-initial or progressive endings. A name's apostrophe stays
+with the stem. Other spelling mismatches still hide the row.
+
+Flashcards and line lookup history retain Markdown from the original reply, with
+its valid parts written inline. Word lookup history includes `result.parts` only
 when the validated array is nonempty. Follow-ups retain their frozen context and
 normal Markdown.
 

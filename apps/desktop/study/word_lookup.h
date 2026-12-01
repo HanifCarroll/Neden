@@ -50,6 +50,9 @@ public:
     QString detailsState() const { return detailState; }
     QString detailsMessage() const { return detailMessage; }
     static QString wordAt(const QString &text, int offset);
+    static QMap<QString, QString> glossWordsInCue(const QString &cue);
+    QVariantList cachedGloss(const QString &word, const QJsonObject &context, const QString &endpoint,
+                             const QString &model, bool noKeyRequired) const;
     Q_INVOKABLE QVariantMap wordRangeAt(const QString &text, int offset) const;
     static QVariantMap parseContextMeaning(const QByteArray &body);
     void setHostedAccount(HostedAccount *account);
@@ -63,17 +66,19 @@ private:
     struct CachedLine {
         QMap<QString, QVariantMap> cards;
         QSet<QString> detailedWords;
+        QMap<QString, bool> rejectedPartsRetried;
         bool batchFinished = false;
         bool hasCard(const QString &word) const { return cards.value(word).contains("parts"); }
         bool needsParts(const QString &word) const { return cards.contains(word) && !hasCard(word); }
         bool needsRepair(const QString &word) const {
-            return !hasCard(word) && (batchFinished || cards.contains(word));
+            return !hasCard(word) && !rejectedPartsRetried.value(word) &&
+                   (batchFinished || cards.contains(word));
         }
     };
     QString contextCacheKey(const QJsonObject &context, const QString &endpoint,
                             const QString &model, bool noKeyRequired) const;
     void observe(QNetworkReply *reply);
-    void consumeBatch(bool singleWord);
+    void consumeBatch(bool singleWord, bool repairing);
     void showSelectedCard(bool allowFallback = false);
     void finishSelection();
     void abortDetails();
