@@ -216,6 +216,46 @@ class InstallFlowTests(unittest.TestCase):
             self.assertEqual((destination / 'label').read_text(), 'old')
             self.assertEqual(quit_app.called, not no_quit)
 
+    def test_no_quit_install_flow_never_calls_the_quit_helper(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / 'build/desktop').mkdir(parents=True)
+        (root / 'build/desktop/CMakeCache.txt').write_text('NEDEN_SIGNING_IDENTITY:STRING=Example\n')
+        destination = root / 'Applications/Neden.app'
+        (destination / 'Contents').mkdir(parents=True)
+        (destination / 'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': BUNDLE_ID}))
+        (destination / 'label').write_text('old')
+
+        def run(*command):
+            command = [str(part) for part in command]
+            if command[0] == 'ditto':
+                Path(command[2]).mkdir(parents=True)
+                (Path(command[2]) / 'label').write_text('new')
+            if command[0].endswith('lsregister'):
+                raise subprocess.CalledProcessError(1, command)
+        # Closed for every check before the swap; opened by someone once the new copy is in place.
+        opened = {'now': False}
+        def running(bundle):
+            return [123] if opened['now'] else []
+        def verify(*command):
+            if command[-1] == destination:
+                opened['now'] = True
+            return run(*command)
+
+        with patch('install_desktop.sys.platform', 'darwin'), patch('install_desktop.ROOT', root), \
+                patch('install_desktop.sys.argv', ['install_desktop.py', '--no-launch', '--no-quit',
+                                                   '--prebuilt', str(root / 'Neden.app'), '--destination', str(destination)]), \
+                patch('install_desktop.check_prebuilt', return_value='abc1234'), patch('install_desktop.sign_bundle'), \
+                patch('install_desktop.validate_install_destination'), patch('install_desktop.run', side_effect=verify), \
+                patch('install_desktop.running_pids', side_effect=running), patch('install_desktop.sys.stderr'), \
+                patch('install_desktop.stop_installed_app', side_effect=AssertionError('quit the app')):
+            with self.assertRaises(subprocess.CalledProcessError):
+                main()
+        self.assertEqual((destination / 'label').read_text(), 'new')
+        kept = [path for path in destination.parent.iterdir() if path.name.startswith('Neden (previous')]
+        self.assertEqual([(path / 'label').read_text() for path in kept], ['old'])
+
     def test_rejected_package_and_open_app_have_their_own_exit_status(self):
         for error, status in ((PrebuiltRejected('rejected'), 4), (InstalledAppRunning('open'), 3)):
             with patch('install_desktop.main', side_effect=error), patch('install_desktop.sys.stderr'):
