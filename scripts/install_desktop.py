@@ -189,7 +189,17 @@ def sign_bundle(bundle, identity):
 
 
 def version_tuple(text):
-    return tuple(int(part) for part in text.split("."))
+    parts = [int(part) for part in text.split(".")]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def signature_intact(bundle):
+    """True when the package still matches the signature the build Mac gave it (nothing missing or changed)."""
+    result = subprocess.run(["codesign", "--verify", "--deep", "--strict", str(bundle)],
+                            capture_output=True, text=True, check=False)
+    return result.returncode == 0
 
 
 def minimum_macos(bundle):
@@ -197,35 +207,59 @@ def minimum_macos(bundle):
     highest = (0,)
     for binary in binaries(bundle):
         load_commands = subprocess.check_output(["otool", "-l", str(binary)], text=True).splitlines()
+        command = None
         for line in load_commands:
             fields = line.split()
-            if len(fields) == 2 and fields[0] == "minos":
+            if len(fields) != 2:
+                continue
+            if fields[0] == "cmd":
+                command = fields[1]
+            elif (command, fields[0]) in {("LC_BUILD_VERSION", "minos"), ("LC_VERSION_MIN_MACOSX", "version")}:
                 highest = max(highest, version_tuple(fields[1]))
     return highest
+
+
+class PrebuiltRejected(SystemExit):
+    """The package does not match this checkout or Mac; the caller may build from source instead."""
+    status = 4
+
+
+class InstalledAppRunning(SystemExit):
+    """--no-quit found the installed app open, so nothing was replaced."""
+    status = 3
+
+
+def ensure_closed(bundle):
+    if running_pids(bundle):
+        raise InstalledAppRunning(f"{bundle} is open; it was left running and not replaced")
 
 
 def check_prebuilt(bundle, repository=ROOT, host_version=None):
     """Accept a bundle packaged elsewhere only when it was built from this checkout's exact HEAD."""
     info_path = bundle / "Contents/Info.plist"
     if bundle.is_symlink() or not info_path.is_file():
-        raise SystemExit(f"{bundle} is not a packaged Neden app")
+        raise PrebuiltRejected(f"{bundle} is not a packaged Neden app")
+    # The build Mac signed the package after its last edit, so a copy that is incomplete or changed
+    # fails here, before re-signing would hide it.
+    if not signature_intact(bundle):
+        raise PrebuiltRejected(f"{bundle} does not match its build signature; the copy is incomplete or changed")
     info = plistlib.loads(info_path.read_bytes())
     if info.get("CFBundleIdentifier") != BUNDLE_ID:
-        raise SystemExit(f"{bundle} is not Neden ({info.get('CFBundleIdentifier')})")
+        raise PrebuiltRejected(f"{bundle} is not Neden ({info.get('CFBundleIdentifier')})")
     revision = info.get("NedenSourceRevision", "")
     if not revision or revision.endswith("-dirty"):
-        raise SystemExit(f"Prebuilt app has no clean source revision ({revision or 'none'})")
+        raise PrebuiltRejected(f"Prebuilt app has no clean source revision ({revision or 'none'})")
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repository, text=True).strip()
     built = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}"],
                            cwd=repository, capture_output=True, text=True, check=False).stdout.strip()
     if built != head:
-        raise SystemExit(f"Prebuilt app is from {revision}, but this checkout is at {head[:12]}")
+        raise PrebuiltRejected(f"Prebuilt app is from {revision}, but this checkout is at {head[:12]}")
     if host_version is None:
         host_version = version_tuple(platform.mac_ver()[0])
     required = minimum_macos(bundle)
     if required > host_version:
         needed = ".".join(str(part) for part in required)
-        raise SystemExit(f"Prebuilt app needs macOS {needed}; this Mac runs an older version")
+        raise PrebuiltRejected(f"Prebuilt app needs macOS {needed}; this Mac runs an older version")
     return revision
 
 
@@ -289,6 +323,8 @@ def package(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-launch", action="store_true", help="Install without opening the app")
+    parser.add_argument("--no-quit", action="store_true",
+                        help="If the installed app is open, leave it running and exit with status 3 without replacing it")
     parser.add_argument("--destination", type=Path, default=Path("/Applications/Neden.app"),
                         help="Destination app bundle, for example ~/Applications/Neden.app")
     source = parser.add_mutually_exclusive_group()
@@ -306,13 +342,16 @@ def main():
     # 1. Build and run the checks, or accept a package built and checked from this exact revision,
     #    before touching the installed version.
     destination = args.destination.expanduser().absolute()
-    identity = local_signing_identity()
+    if args.no_quit:
+        ensure_closed(destination)
     if args.prebuilt:
         prebuilt = args.prebuilt.expanduser().absolute()
         check_prebuilt(prebuilt)
     else:
         run("sh", ROOT / "scripts/desktop.sh", "test")
         run("cmake", "--build", ROOT / "build/desktop", "--target", "NedenQt_qmllint")
+    # Read the identity only after the build has configured the cache.
+    identity = local_signing_identity()
     validate_install_destination(destination, identity)
     destination.parent.mkdir(parents=True, exist_ok=True)
     (ROOT / ".cache").mkdir(exist_ok=True)
@@ -331,6 +370,8 @@ def main():
             backup = Path(update) / "Previous.app"
             run("ditto", staged, replacement)
             run("codesign", "--verify", "--deep", "--strict", replacement)
+            if args.no_quit:
+                ensure_closed(destination)
             stop_installed_app(destination)
             if destination.exists():
                 installed_info = plistlib.loads((destination / "Contents/Info.plist").read_bytes())
@@ -360,5 +401,15 @@ def main():
     print(f"Installed {destination} from source {revision} with the configured signing identity.")
 
 
+def entry_point():
+    """Run the installer; a rejected package exits 4 and an open app under --no-quit exits 3."""
+    try:
+        main()
+    except (PrebuiltRejected, InstalledAppRunning) as error:
+        print(error, file=sys.stderr)
+        return error.status
+    return 0
+
+
 if __name__ == "__main__":
-    main()
+    sys.exit(entry_point())

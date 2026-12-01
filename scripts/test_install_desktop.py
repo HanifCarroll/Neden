@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from install_desktop import BUNDLE_ID, check_prebuilt, minimum_macos, validate_install_destination
+from install_desktop import (BUNDLE_ID, InstalledAppRunning, PrebuiltRejected, check_prebuilt, ensure_closed, entry_point,
+                             main, minimum_macos, validate_install_destination, version_tuple)
 
 
 class InstallDestinationTests(unittest.TestCase):
@@ -65,6 +66,9 @@ class PrebuiltBundleTests(unittest.TestCase):
         patcher = patch('install_desktop.minimum_macos', return_value=(27, 0))
         self.minimum = patcher.start()
         self.addCleanup(patcher.stop)
+        signature = patch('install_desktop.signature_intact', return_value=True)
+        self.signature = signature.start()
+        self.addCleanup(signature.stop)
 
     def git(self, *arguments):
         return subprocess.check_output(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
@@ -90,7 +94,7 @@ class PrebuiltBundleTests(unittest.TestCase):
     def test_package_from_another_or_unknown_revision_is_rejected(self):
         for revision in (self.older, 'abcdef1'):
             self.packaged(revision)
-            with self.assertRaisesRegex(SystemExit, 'Prebuilt app is from'):
+            with self.assertRaisesRegex(PrebuiltRejected, 'Prebuilt app is from'):
                 self.check()
 
     def test_package_from_uncommitted_work_is_rejected(self):
@@ -98,6 +102,17 @@ class PrebuiltBundleTests(unittest.TestCase):
             self.packaged(revision)
             with self.assertRaisesRegex(SystemExit, 'no clean source revision'):
                 self.check()
+
+    def test_incomplete_or_changed_copy_is_rejected(self):
+        self.packaged(self.head)
+        self.signature.return_value = False
+        with self.assertRaisesRegex(PrebuiltRejected, 'incomplete or changed'):
+            self.check()
+
+    def test_bare_major_version_equals_its_point_zero(self):
+        self.packaged(self.head)
+        self.minimum.return_value = version_tuple('27.0')
+        self.assertEqual(self.check(host_version=version_tuple('27')), self.head)
 
     def test_another_app_is_rejected(self):
         self.packaged(self.head, 'org.example.other-app')
@@ -123,6 +138,39 @@ class MinimumMacosTests(unittest.TestCase):
         with patch('install_desktop.binaries', return_value=[Path(name) for name in reports]), \
                 patch('install_desktop.subprocess.check_output', side_effect=lambda command, text: reports[command[-1]]):
             self.assertEqual(minimum_macos(Path('Neden.app')), (27, 2))
+
+    def test_legacy_minimum_version_command_counts(self):
+        reports = {'a': '      cmd LC_BUILD_VERSION\n    minos 27.2\n',
+                   'b': '      cmd LC_VERSION_MIN_MACOSX\n  cmdsize 16\n  version 27.5\n      sdk 27.5\n'
+                        '      cmd LC_SOURCE_VERSION\n  version 99.0\n'}
+        with patch('install_desktop.binaries', return_value=[Path(name) for name in reports]), \
+                patch('install_desktop.subprocess.check_output', side_effect=lambda command, text: reports[command[-1]]):
+            self.assertEqual(minimum_macos(Path('Neden.app')), (27, 5))
+
+
+class InstallFlowTests(unittest.TestCase):
+    def test_normal_install_reads_the_signing_identity_after_the_build(self):
+        calls = []
+        with patch('install_desktop.sys.platform', 'darwin'), \
+                patch('install_desktop.sys.argv', ['install_desktop.py', '--no-launch', '--destination', '/tmp/x/Neden.app']), \
+                patch('install_desktop.run', side_effect=lambda *command: calls.append(str(command[0]))), \
+                patch('install_desktop.local_signing_identity', side_effect=lambda: calls.append('identity') or 'Example'), \
+                patch('install_desktop.validate_install_destination', side_effect=SystemExit('stop')):
+            with self.assertRaisesRegex(SystemExit, 'stop'):
+                main()
+        self.assertEqual(calls, ['sh', 'cmake', 'identity'])
+
+    def test_open_app_is_left_running_under_no_quit(self):
+        with patch('install_desktop.running_pids', return_value=[123]):
+            with self.assertRaisesRegex(InstalledAppRunning, 'left running'):
+                ensure_closed(Path('/Applications/Neden.app'))
+        with patch('install_desktop.running_pids', return_value=[]):
+            ensure_closed(Path('/Applications/Neden.app'))
+
+    def test_rejected_package_and_open_app_have_their_own_exit_status(self):
+        for error, status in ((PrebuiltRejected('rejected'), 4), (InstalledAppRunning('open'), 3)):
+            with patch('install_desktop.main', side_effect=error), patch('install_desktop.sys.stderr'):
+                self.assertEqual(entry_point(), status)
 
 
 if __name__ == '__main__':
