@@ -31,6 +31,9 @@ import { releases, releasesUrl } from "../data/releases"
         <a
           class="text-link installation"
           href={`/installation/#${platform.id}`}
+          data-track-event="download_clicked"
+          data-track-platform={platform.id}
+          data-track-location="home_installation_details"
         >
           Installation details <span aria-hidden="true">↗</span>
         </a>

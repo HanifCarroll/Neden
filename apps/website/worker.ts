@@ -9,10 +9,11 @@ const STRIPPED_REQUEST_HEADERS = new Set([
   "cookie",
   "host",
   "origin",
+  "referer",
   "x-forwarded-host",
 ])
 
-export function resolvePosthogUpstream(pathname: string, search: string): string | null {
+export function resolvePosthogUpstream(pathname: string, search = ""): string | null {
   if (pathname !== PROXY_PREFIX && !pathname.startsWith(`${PROXY_PREFIX}/`)) {
     return null
   }
@@ -39,7 +40,7 @@ export function buildUpstreamHeaders(incoming: Headers, requestUrl: URL): Header
   return headers
 }
 
-export async function handlePosthogProxy(request: Request): Promise<Response> {
+export async function handlePosthogProxy(request: Request, fetcher: typeof fetch = fetch): Promise<Response> {
   const url = new URL(request.url)
   const upstream = resolvePosthogUpstream(url.pathname, url.search)
   if (!upstream) {
@@ -49,7 +50,7 @@ export async function handlePosthogProxy(request: Request): Promise<Response> {
     return new Response("Method Not Allowed", { status: 405 })
   }
   const hasBody = request.method !== "GET" && request.method !== "HEAD"
-  const proxied = await fetch(upstream, {
+  const proxied = await fetcher(upstream, {
     method: request.method,
     headers: buildUpstreamHeaders(request.headers, url),
     body: hasBody ? request.body : undefined,
