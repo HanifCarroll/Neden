@@ -1,16 +1,18 @@
 ---
+import type { HTMLAttributes } from "astro/types"
 import { buttonVariants } from "./ui/button"
-interface Props {
+interface Props extends HTMLAttributes<"a"> {
   href: string
   variant?: "default" | "outline" | "ghost"
   class?: string
 }
-const { href, variant = "default", class: className } = Astro.props
+const { href, variant = "default", class: className, ...rest } = Astro.props
 ---
 
 <a
   href={href}
   class={buttonVariants({ variant, size: "marketing", className })}
+  {...rest}
 >
   <slot />
 </a>
