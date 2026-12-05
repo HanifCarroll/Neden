@@ -25,7 +25,7 @@
     "install:desktop": "python3 scripts/install_desktop.py",
     "dev:website": "bun run --cwd apps/website dev",
     "build:website": "bun run --cwd apps/website build",
-    "check:website": "bun run --cwd apps/website typecheck && bun run --cwd apps/website lint",
+    "check:website": "bun run --cwd apps/website typecheck && bun run --cwd apps/website lint && bun run --cwd apps/website test",
     "check:api": "bun run --cwd apps/api typecheck && bun run --cwd apps/api test"
   }
 }

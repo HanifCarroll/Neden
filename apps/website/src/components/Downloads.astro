@@ -18,7 +18,12 @@ import { releases, releasesUrl } from "../data/releases"
         <h3>{platform.name}</h3>
         <p class="requirement">{platform.requirement}</p>
         {platform.download && (
-          <LinkButton href={platform.download}>
+          <LinkButton
+            href={platform.download}
+            data-track-event="download_clicked"
+            data-track-platform={platform.id}
+            data-track-location="home_downloads"
+          >
             Download for {platform.name}
           </LinkButton>
         )}
@@ -26,6 +31,9 @@ import { releases, releasesUrl } from "../data/releases"
         <a
           class="text-link installation"
           href={`/installation/#${platform.id}`}
+          data-track-event="download_clicked"
+          data-track-platform={platform.id}
+          data-track-location="home_installation_details"
         >
           Installation details <span aria-hidden="true">↗</span>
         </a>
@@ -33,11 +41,21 @@ import { releases, releasesUrl } from "../data/releases"
     ))}
   </div>
   <p class="release-links">
-    <a class="text-link" href={releasesUrl}>
+    <a
+      class="text-link"
+      href={releasesUrl}
+      data-track-event="releases_clicked"
+      data-track-location="home_downloads"
+    >
       Release notes
     </a>
     <span aria-hidden="true">·</span>
-    <a class="text-link" href="https://github.com/HanifCarroll/Neden">
+    <a
+      class="text-link"
+      href="https://github.com/HanifCarroll/Neden"
+      data-track-event="github_clicked"
+      data-track-location="home_downloads"
+    >
       View source on GitHub
     </a>
   </p>

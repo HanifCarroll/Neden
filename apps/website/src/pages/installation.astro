@@ -25,7 +25,14 @@ import { releases } from "../data/releases"
         </p>
         {platform.download && (
           <p>
-            <a href={platform.download}>Download Neden for {platform.name}</a>
+            <a
+              href={platform.download}
+              data-track-event="download_clicked"
+              data-track-platform={platform.id}
+              data-track-location="installation_page"
+            >
+              Download Neden for {platform.name}
+            </a>
           </p>
         )}
         {platform.id === "macos" && (
