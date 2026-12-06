@@ -14,11 +14,12 @@ import SiteLayout from "../layouts/SiteLayout.astro"
     </p>
     <h2>This website</h2>
     <p>
-      This website uses cookieless PostHog web analytics (proxied through this
-      domain) and Cloudflare Web Analytics to measure page views, referring
-      domains, and download link clicks. Neither tool sets analytics cookies or
-      tracks you across other sites, and PostHog respects Do Not Track and
-      Global Privacy Control. See{" "}
+      This website uses PostHog (proxied through <code>/_m</code> on this
+      domain) and cookieless Cloudflare Web Analytics to measure page views,
+      referring domains, and download link clicks. PostHog also records session
+      replays by default (with no consent banner) with all form inputs and
+      password fields masked. PostHog does not track you across other sites and
+      respects Do Not Track and Global Privacy Control. See{" "}
       <a href="https://posthog.com/privacy">PostHog’s privacy policy</a>.
     </p>
     <p>
