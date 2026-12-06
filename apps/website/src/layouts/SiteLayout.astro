@@ -9,6 +9,7 @@ const {
   description = "A free, open-source video player for language learning. Watch with dual subtitles, look up words in context, and understand every line.",
 } = Astro.props
 const canonical = new URL(Astro.url.pathname, Astro.site)
+const cfBeaconToken = import.meta.env.PUBLIC_CF_BEACON_TOKEN
 ---
 
 <!doctype html>
@@ -30,6 +31,14 @@ const canonical = new URL(Astro.url.pathname, Astro.site)
       content={new URL("/images/player.webp", Astro.site)}
     />
     <meta name="twitter:card" content="summary_large_image" />
+    {cfBeaconToken && (
+      <script
+        is:inline
+        defer
+        src="https://static.cloudflareinsights.com/beacon.min.js"
+        data-cf-beacon={JSON.stringify({ token: cfBeaconToken })}
+      ></script>
+    )}
   </head>
   <body>
     <a href="#main" class="skip-link">
