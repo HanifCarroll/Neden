@@ -9,7 +9,7 @@ ColumnLayout {
     required property HostedAccount account
     spacing: Theme.space3
     Label {
-        text: "AI included · Invited preview · Test billing"
+        text: pane.account.previewEnvironment ? "Invited preview with test billing. No API key needed." : "Free trial, then $10/month. No API key needed."
         color: Theme.muted
         wrapMode: Text.WordWrap
         Layout.fillWidth: true
@@ -25,7 +25,18 @@ ColumnLayout {
             onClicked: pane.account.signIn()
         }
         ActionButton {
-            text: "Account & billing"
+            objectName: "activateCloudConnection"
+            text: "Use Neden Cloud"
+            primary: true
+            visible: pane.account.connected && !pane.account.enabled
+            onClicked: pane.account.enabled = true
+        }
+        ActionButton {
+            objectName: "cloudUpgradeButton"
+            text: pane.account.allowance.plan === "trial" &&
+                (pane.account.allowance.words.used >= pane.account.allowance.words.limit ||
+                 pane.account.allowance.explanations.used >= pane.account.allowance.explanations.limit)
+                ? "Upgrade" : "Account & billing"
             visible: pane.account.connected
             onClicked: pane.account.manageAccount()
         }
@@ -45,8 +56,10 @@ ColumnLayout {
                 return "Checking allowance…";
             if (!allowance.canSubscribe)
                 return "This preview is available to invited accounts only.";
+            if (allowance.plan === "trial")
+                return "Free trial · " + Math.max(0, allowance.words.limit - allowance.words.used) + " word lookups left · " + Math.max(0, allowance.explanations.limit - allowance.explanations.used) + " explanations left";
             if (!allowance.subscribed)
-                return "Subscribe on your account page to use hosted AI.";
+                return "Choose a subscription on your account page to use Neden Cloud.";
             return allowance.words.used + " / " + allowance.words.limit + " word lookups · " + allowance.explanations.used + " / " + allowance.explanations.limit + " explanations and follow-ups";
         }
         color: Theme.muted

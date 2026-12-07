@@ -11,6 +11,7 @@ Rectangle {
     required property SubtitleAppearance appearance
     property var seekKeyHandler: null
     property bool capturing: false
+    signal connectAiRequested
     readonly property bool wordCardOpen: wordCard.visible
     property real bottomOverlayHeight: 0
     readonly property bool selecting: subtitle.selecting || translation.selecting
@@ -320,6 +321,15 @@ Rectangle {
                         Layout.fillWidth: true
                         color: Theme.ink
                         font.weight: Font.DemiBold
+                    }
+                }
+                ActionButton {
+                    text: stage.session.study.account.enabled &&
+                        stage.session.study.words.message.includes("allowance has been used") ? "Upgrade" : "Connect AI…"
+                    visible: stage.session.study.words.state === "failed"
+                    onClicked: {
+                        if (text === "Upgrade") stage.session.study.account.manageAccount();
+                        else stage.connectAiRequested();
                     }
                 }
                 GlossRow {

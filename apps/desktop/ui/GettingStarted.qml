@@ -57,7 +57,7 @@ ScrollView {
             color: Theme.ink
         }
         Label {
-            text: "Playback works without an account. For word meanings and explanations, choose Neden Cloud or your own API key in Settings → AI & accounts. Cloud is an invited preview; your own provider bills API usage separately. Relevant subtitle text and questions are sent to your chosen service. Keys are stored securely on your device."
+            text: "Playback works without an account. For word meanings and explanations, choose Neden Cloud or your own API key in Settings → AI & accounts. Your AI provider may charge for usage if you use your own key. Relevant subtitle text and questions are sent to your chosen service. Keys are stored securely on your device."
             color: Theme.muted
             wrapMode: Text.WordWrap
             Layout.fillWidth: true

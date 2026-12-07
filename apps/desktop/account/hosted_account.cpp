@@ -182,7 +182,7 @@ void HostedAccount::exchange(QUrlQuery parameters, bool activate) {
         expiresAt = QDateTime::currentSecsSinceEpoch() + lifetime;
         refreshTimer.start((lifetime - 60) * 1000);
         if (activate) setEnabled(true);
-        setMessage("Connected to the invited Neden Cloud preview.");
+        setMessage("Connected to Neden Cloud.");
         writeToken(refreshToken, [this, requestGeneration](QString error) {
             if (generation != requestGeneration) return;
             if (!error.isEmpty()) setMessage("Connected for this session; the system credential store could not save sign-in.");

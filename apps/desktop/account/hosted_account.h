@@ -11,10 +11,10 @@
 #include <functional>
 
 #ifndef NEDEN_CLOUD_API_ORIGIN
-#define NEDEN_CLOUD_API_ORIGIN "https://neden-api-staging.hanifcarroll.com"
+#define NEDEN_CLOUD_API_ORIGIN "https://neden-api.hanifcarroll.com"
 #endif
 #ifndef NEDEN_CLOUD_WEBSITE_ORIGIN
-#define NEDEN_CLOUD_WEBSITE_ORIGIN "https://neden-staging.hanifcarroll.com"
+#define NEDEN_CLOUD_WEBSITE_ORIGIN "https://neden.hanifcarroll.com"
 #endif
 
 // Owns browser authorization, token renewal and authenticated hosted requests.
@@ -24,6 +24,7 @@ class HostedAccount : public QObject {
     QML_ELEMENT
     QML_UNCREATABLE("The application supplies the hosted account")
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY changed)
+    Q_PROPERTY(bool previewEnvironment READ previewEnvironment CONSTANT)
     Q_PROPERTY(bool connected READ connected NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString message READ message NOTIFY changed)
@@ -42,6 +43,7 @@ public:
     QString credentialService() const { return "io.github.hanifcarroll.neden.cloud:" + apiOrigin.toString(); }
     bool enabled() const { return useHosted; }
     bool connected() const;
+    bool previewEnvironment() const { return apiOrigin.host() != "neden-api.hanifcarroll.com"; }
     bool busy() const { return signingIn || renewing; }
     QString message() const { return statusText; }
     QVariantMap allowance() const { return accountSummary; }
@@ -57,6 +59,7 @@ signals:
     void changed();
     void browserRequested(const QUrl &url);
 private:
+    friend class NativeUiChecks;
     void acceptCallback();
     void exchange(QUrlQuery parameters, bool activate = false);
     void renew(bool activate = false);
@@ -75,6 +78,6 @@ private:
     qint64 expiresAt = 0;
     quint64 generation = 0;
     bool useHosted = false, signingIn = false, renewing = false;
-    QString statusText = "Sign in to the invited Neden Cloud preview, or use your own API key.";
+    QString statusText = "Sign in or create an account in your browser.";
     QVariantMap accountSummary;
 };

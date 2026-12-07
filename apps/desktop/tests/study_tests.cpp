@@ -917,6 +917,145 @@ private slots:
         QCOMPARE(attempts, 2);
     }
 
+    void connectionTestSavesOnlyAfterProviderAcceptsKey() {
+        QTemporaryDir directory;
+        ProfileStore store(directory.path());
+        AppSettings settings(store);
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        auto reply = QByteArray("HTTP/1.1 402 Payment Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                if (!socket->readAll().contains("POST /chat/completions")) return;
+                socket->write(reply);
+                socket->disconnectFromHost();
+            });
+            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+        });
+        int writes = 0;
+        auto candidate = QString("http://127.0.0.1:%1").arg(server.serverPort());
+        settings.setCredentialWriter([&](const QString &endpoint, QByteArray key, AppSettings::CredentialCompletion done) {
+            QCOMPARE(endpoint, candidate);
+            QCOMPARE(key, QByteArray("synthetic-test-key"));
+            ++writes;
+            done("Key saved securely in the system credential store.");
+        });
+        settings.testAiConnection(candidate, "fixture", "synthetic-test-key", false);
+        QTRY_VERIFY(settings.message().contains("Add credit"));
+        QCOMPARE(writes, 0);
+        QVERIFY(settings.endpoint() != candidate);
+        const auto body = QByteArray(R"({"choices":[{"message":{"content":"OK"}}]})");
+        reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
+            QByteArray::number(body.size()) + "\r\n\r\n" + body;
+        settings.testAiConnection(candidate, "fixture", "synthetic-test-key", false);
+        QTRY_COMPARE(writes, 1);
+        QCOMPARE(settings.endpoint(), candidate);
+        QCOMPARE(settings.model(), QString("fixture"));
+        QVERIFY(!QJsonDocument(store.snapshot()).toJson().contains("synthetic-test-key"));
+
+        AppSettings::CredentialCompletion stagedSave;
+        QString removedEndpoint;
+        const QString inactiveEndpoint = "https://api.openai.com/v1";
+        settings.setNedenCredentialAccess(
+            [&](const QString &endpoint, bool alternate, QByteArray key, AppSettings::CredentialCompletion done) {
+                QCOMPARE(endpoint, candidate);
+                QVERIFY(alternate);
+                QCOMPARE(key, QByteArray("synthetic-replacement-key"));
+                stagedSave = std::move(done);
+            },
+            [&](const QString &endpoint, bool alternate) {
+                return alternate && endpoint == inactiveEndpoint;
+            },
+            [&](const QString &endpoint, bool alternate, AppSettings::CredentialCompletion completed) {
+                removedEndpoint = endpoint;
+                QVERIFY(!alternate);
+                completed("Removed the saved Neden key.");
+            });
+        QVERIFY(settings.hasNedenKey(inactiveEndpoint + "/"));
+        settings.removeNedenKey(inactiveEndpoint + "/");
+        QCOMPARE(removedEndpoint, inactiveEndpoint);
+        QCOMPARE(settings.endpoint(), candidate);
+
+        settings.testAiConnection(candidate, "new-model", "synthetic-replacement-key", false);
+        QTRY_VERIFY(bool(stagedSave));
+        ProfileStore interruptedStore(directory.path());
+        AppSettings interruptedSettings(interruptedStore);
+        QCOMPARE(interruptedSettings.endpoint(), candidate);
+        QCOMPARE(interruptedSettings.model(), QString("fixture"));
+        QVERIFY(!interruptedSettings.usesAlternateNedenKey(candidate));
+        stagedSave("Key saved securely in the system credential store.");
+        ProfileStore committedStore(directory.path());
+        AppSettings committedSettings(committedStore);
+        QCOMPARE(committedSettings.model(), QString("new-model"));
+        QVERIFY(committedSettings.usesAlternateNedenKey(candidate));
+
+        QTemporaryDir unreadable;
+        QFile invalid(unreadable.filePath("study.json"));
+        QVERIFY(invalid.open(QIODevice::WriteOnly));
+        invalid.write("unreadable profile");
+        invalid.close();
+        ProfileStore failedStore(unreadable.path());
+        AppSettings failedSettings(failedStore);
+        QVERIFY(!failedStore.readable());
+        failedSettings.setCredentialWriter([&](const QString &, QByteArray, AppSettings::CredentialCompletion done) {
+            ++writes;
+            done("Key saved securely in the system credential store.");
+        });
+        failedSettings.testAiConnection(candidate, "fixture", "synthetic-test-key", false);
+        QTRY_VERIFY(!failedSettings.testingConnection());
+        QCOMPARE(writes, 1);
+        QVERIFY(failedSettings.endpoint() != candidate);
+    }
+
+    void lunaUsesItsOwnCredentialAtTheSameEndpoint() {
+        QTemporaryDir directory;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QList<QByteArray> authorizations;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                auto received = socket->property("received").toByteArray() + socket->readAll();
+                const auto endOfHeaders = received.indexOf("\r\n\r\n");
+                if (endOfHeaders < 0) {
+                    socket->setProperty("received", received);
+                    return;
+                }
+                for (const auto &line : received.left(endOfHeaders).split('\n'))
+                    if (line.toLower().startsWith("authorization:"))
+                        authorizations.append(line.trimmed());
+                socket->write("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                socket->disconnectFromHost();
+            });
+            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+        });
+        const auto endpoint = QString("http://127.0.0.1:%1").arg(server.serverPort());
+        StudyServices study(directory.path(), [](const QString &) { return QByteArray("guided-project"); },
+                           nullptr, "https://api.opensubtitles.com/api/v1", endpoint);
+        QVERIFY(study.settings()->configure(endpoint, "personal-model", "https://example.org/%s", false));
+        study.explanation()->setLunaCredentialReader([](const QString &) { return QByteArray("luna-project"); });
+        study.explanation()->explain("Ev", "Eve gidiyorum.");
+        QTRY_COMPARE(authorizations.size(), 1);
+        QCOMPARE(authorizations.first(), QByteArray("Authorization: Bearer guided-project"));
+
+        auto learning = study.settings()->learningSettings();
+        learning.insert("primaryProvider", "luna");
+        QVERIFY(study.settings()->configureLearning(learning));
+        study.explanation()->explain("Ev", "Eve gidiyorum.");
+        QTRY_COMPARE(authorizations.size(), 2);
+        QCOMPARE(authorizations.last(), QByteArray("Authorization: Bearer luna-project"));
+
+        bool openedSharedKey = false;
+        study.settings()->setCredentialAuthorizer(
+            [&](const QString &, bool sharedOnly, AppSettings::CredentialCompletion completed) {
+                openedSharedKey = sharedOnly;
+                completed("Connected.");
+            });
+        study.settings()->connectServiceKey("luna");
+        QVERIFY(openedSharedKey);
+    }
+
     void optedInFallbackWaitsAndUsesOnlyOneAlternateAttempt() {
         QTemporaryDir directory;
         QTcpServer primary;

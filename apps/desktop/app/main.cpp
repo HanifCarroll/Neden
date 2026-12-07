@@ -1,3 +1,4 @@
+#include <stdexcept>
 #include "playback_environment.h"
 #include "shortcut_map.h"
 #include "subtitle_appearance.h"
@@ -134,7 +135,9 @@ int main(int argc, char **argv) {
     MpvPlayback playbackEngine;
     RecentVideos recentVideos(storage);
     CredentialStore credentials;
-    StudyServices study(storage, [&](const QString &endpoint) { return credentials.read(endpoint); });
+    StudyServices study(storage, [&](const QString &endpoint) {
+        return credentials.read(endpoint, study.settings()->usesAlternateNedenKey(endpoint));
+    });
     study.subtitleTools()->setDecoder(EmbeddedSubtitles::read);
     QSettings cloudPreferences(storage + "/cloud.ini", QSettings::IniFormat);
     study.account()->setEnabled(cloudPreferences.value("enabled", false).toBool());
@@ -146,8 +149,26 @@ int main(int argc, char **argv) {
     QObject::connect(study.account(), &HostedAccount::browserRequested, &application, [](const QUrl &url) {
         QDesktopServices::openUrl(url);
     });
-    study.settings()->setCredentialAuthorizer([&](const QString &endpoint, CredentialStore::Completion completed) { credentials.authorize(endpoint, std::move(completed)); });
+    study.settings()->setCredentialAuthorizer([&](const QString &endpoint, bool sharedOnly,
+                                                 CredentialStore::Completion completed) {
+        credentials.authorize(endpoint, std::move(completed), study.settings()->usesAlternateNedenKey(endpoint),
+                              sharedOnly);
+    });
+    study.explanation()->setLunaCredentialReader([&](const QString &endpoint) {
+        auto key = credentials.readShared(endpoint);
+        if (key.isEmpty())
+            throw std::runtime_error("Add or unlock your GPT-6 Luna key under Advanced AI options.");
+        return key;
+    });
     study.settings()->setCredentialWriter([&](const QString &endpoint, QByteArray key, CredentialStore::Completion completed) { credentials.save(endpoint, std::move(key), std::move(completed)); });
+    study.settings()->setNedenCredentialAccess(
+        [&](const QString &endpoint, bool alternate, QByteArray key, CredentialStore::Completion completion) {
+            credentials.saveNedenKey(endpoint, alternate, std::move(key), std::move(completion));
+        },
+        [&](const QString &endpoint, bool alternate) { return credentials.hasNedenKey(endpoint, alternate); },
+        [&](const QString &endpoint, bool alternate, CredentialStore::Completion completion) {
+            credentials.removeNedenKey(endpoint, alternate, std::move(completion));
+        });
     study.subtitles()->setSubtitleLoginReader([&] { return credentials.subtitleLogin(); });
     LearningSession session(&playbackEngine);
     session.setStudyServices(&study);

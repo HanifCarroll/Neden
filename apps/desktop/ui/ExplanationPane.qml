@@ -15,6 +15,7 @@ Item {
     property string saveFeedback: ""
     property bool cardSaved: false
     signal flashcardsRequested
+    signal connectAiRequested
     readonly property real followUpLineHeight: Math.max(Theme.controlHeight, Math.ceil(questionMetrics.height) + 16)
     FontMetrics {
         id: questionMetrics
@@ -126,6 +127,16 @@ Item {
                 width: parent.width
                 height: 1
                 color: Theme.border
+            }
+        }
+        ActionButton {
+            objectName: "connectAiFromExplanation"
+            text: pane.session.study.account.enabled &&
+                pane.explanation.message.includes("allowance has been used") ? "Upgrade" : "Connect AI…"
+            visible: pane.explanation.state === "failed"
+            onClicked: {
+                if (text === "Upgrade") pane.session.study.account.manageAccount();
+                else pane.connectAiRequested();
             }
         }
         ListView {

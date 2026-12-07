@@ -9,6 +9,8 @@ inline QString networkFailureMessage(int status, QNetworkReply::NetworkError err
     QString reason;
     if (status == 401)
         reason = "The saved credentials were rejected. Reconnect the account in Settings.";
+    else if (status == 402)
+        reason = "Add credit to your AI provider account, then try again.";
     else if (status == 403)
         reason = "The service denied access. Check the account's permissions and allowance.";
     else if (status == 404)
@@ -41,7 +43,7 @@ inline QString networkFailureMessage(int status, QNetworkReply::NetworkError err
             reason = "The connection was interrupted. Check your network, then try again.";
         }
     }
-    return operation + ": " + reason + " No automatic retry was made.";
+    return operation + ": " + reason;
 }
 
 inline QString hostedFailureMessage(QNetworkReply *reply, const QByteArray &body, const QString &fallback) {

@@ -105,7 +105,7 @@ void ExplanationSession::launchConversation(bool fallback) {
         stream = {};
         requestState = "loading";
         statusText = "Requesting explanation…";
-        auto *reply = aiClient.post(request);
+        auto *reply = aiClient.post(request, luna ? lunaCredentialReader : AiClient::CredentialReader{});
         aiReply = reply;
         connect(reply, &QNetworkReply::readyRead, this, &ExplanationSession::consumeEvents);
         const auto finish = [this, reply, hosted, luna, endpoint, model, noKeyRequired] {

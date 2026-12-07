@@ -13,6 +13,7 @@ Rectangle {
     property alias currentTab: tabs.currentIndex
     readonly property bool busy: studyServices.explanation.state === "loading" || studyServices.explanation.state === "streaming"
     signal dismissed
+    signal connectAiRequested
     color: Theme.background
 
     FileDialog {
@@ -61,6 +62,7 @@ Rectangle {
             Layout.fillHeight: true
             ExplanationPane {
                 session: pane.session
+                onConnectAiRequested: pane.connectAiRequested()
                 onFlashcardsRequested: tabs.currentIndex = 1
             }
             ColumnLayout {

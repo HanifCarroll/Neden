@@ -19,8 +19,8 @@ MACHO_HEADERS = {b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", 
                  b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca"}
 
 
-def run(*arguments):
-    subprocess.run([str(argument) for argument in arguments], check=True)
+def run(*arguments, env=None):
+    subprocess.run([str(argument) for argument in arguments], check=True, env=env)
 
 
 def binaries(bundle):
@@ -327,6 +327,20 @@ def validate_install_destination(destination, identity):
                              "certificate before updating, or choose a separate --destination for an ad hoc build.")
 
 
+PRODUCTION_CLOUD_ORIGINS = {
+    "NEDEN_CLOUD_API_ORIGIN": "https://neden-api.hanifcarroll.com",
+    "NEDEN_CLOUD_WEBSITE_ORIGIN": "https://neden.hanifcarroll.com",
+}
+
+
+def build_for_install():
+    run("sh", ROOT / "scripts/desktop.sh", "test", env={**os.environ, **PRODUCTION_CLOUD_ORIGINS})
+    cache = (ROOT / "build/desktop/CMakeCache.txt").read_text().splitlines()
+    if any(f"{name}:STRING={origin}" not in cache for name, origin in PRODUCTION_CLOUD_ORIGINS.items()):
+        raise SystemExit("The desktop build did not use Neden Cloud production origins.")
+    run("cmake", "--build", ROOT / "build/desktop", "--target", "NedenQt_qmllint")
+
+
 def package(directory):
     """Build, test, and package the app for another Mac to sign and install with --prebuilt."""
     output = directory.expanduser().absolute() / "Neden.app"
@@ -334,8 +348,7 @@ def package(directory):
         raise SystemExit(f"{output} already exists")
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT):
         raise SystemExit("Commit or stash changes first; --prebuilt accepts only packages from a clean checkout")
-    run("sh", ROOT / "scripts/desktop.sh", "test")
-    run("cmake", "--build", ROOT / "build/desktop", "--target", "NedenQt_qmllint")
+    build_for_install()
     output.parent.mkdir(parents=True, exist_ok=True)
     (ROOT / ".cache").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="neden-package-", dir=ROOT / ".cache") as staging:
@@ -376,8 +389,7 @@ def main():
         prebuilt = args.prebuilt.expanduser().absolute()
         check_prebuilt(prebuilt)
     else:
-        run("sh", ROOT / "scripts/desktop.sh", "test")
-        run("cmake", "--build", ROOT / "build/desktop", "--target", "NedenQt_qmllint")
+        build_for_install()
     # Read the identity only after the build has configured the cache.
     identity = local_signing_identity()
     validate_install_destination(destination, identity)

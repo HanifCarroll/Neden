@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from install_desktop import (BUNDLE_ID, InstalledAppRunning, PrebuiltRejected, check_prebuilt, close_for_replacement,
+from install_desktop import (BUNDLE_ID, PRODUCTION_CLOUD_ORIGINS, InstalledAppRunning, PrebuiltRejected,
+                             build_for_install, check_prebuilt, close_for_replacement,
                              ensure_closed, entry_point, roll_back,
                              main, minimum_macos, validate_install_destination, version_tuple)
 
@@ -49,6 +50,28 @@ class InstallDestinationTests(unittest.TestCase):
         for destination in (self.bundle, Path(self.directory.name)):
             with self.assertRaisesRegex(SystemExit, 'app bundle path'):
                 validate_install_destination(destination, "-")
+
+
+class InstallBuildOriginTests(unittest.TestCase):
+    def test_build_overrides_a_staging_cache_and_refuses_to_package_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = root / "build/desktop/CMakeCache.txt"
+            cache.parent.mkdir(parents=True)
+            cache.write_text("NEDEN_CLOUD_API_ORIGIN:STRING=https://staging.example\n"
+                             "NEDEN_CLOUD_WEBSITE_ORIGIN:STRING=https://staging.example\n")
+            with patch("install_desktop.ROOT", root), patch("install_desktop.run") as run:
+                with self.assertRaisesRegex(SystemExit, "production origins"):
+                    build_for_install()
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(run.call_args.args, ("sh", root / "scripts/desktop.sh", "test"))
+                self.assertEqual(
+                    {name: run.call_args.kwargs["env"][name] for name in PRODUCTION_CLOUD_ORIGINS},
+                    PRODUCTION_CLOUD_ORIGINS,
+                )
+                cache.write_text("".join(f"{name}:STRING={url}\n" for name, url in PRODUCTION_CLOUD_ORIGINS.items()))
+                build_for_install()
+                self.assertEqual(run.call_args.args[-1], "NedenQt_qmllint")
 
 
 class PrebuiltBundleTests(unittest.TestCase):
@@ -152,9 +175,16 @@ class MinimumMacosTests(unittest.TestCase):
 class InstallFlowTests(unittest.TestCase):
     def test_normal_install_reads_the_signing_identity_after_the_build(self):
         calls = []
-        with patch('install_desktop.sys.platform', 'darwin'), \
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        cache = root / "build/desktop/CMakeCache.txt"
+        cache.parent.mkdir(parents=True)
+        cache.write_text("".join(f"{name}:STRING={origin}\n" for name, origin in PRODUCTION_CLOUD_ORIGINS.items()))
+        with patch('install_desktop.ROOT', root), \
+                patch('install_desktop.sys.platform', 'darwin'), \
                 patch('install_desktop.sys.argv', ['install_desktop.py', '--no-launch', '--destination', '/tmp/x/Neden.app']), \
-                patch('install_desktop.run', side_effect=lambda *command: calls.append(str(command[0]))), \
+                patch('install_desktop.run', side_effect=lambda *command, **options: calls.append(str(command[0]))), \
                 patch('install_desktop.local_signing_identity', side_effect=lambda: calls.append('identity') or 'Example'), \
                 patch('install_desktop.validate_install_destination', side_effect=SystemExit('stop')):
             with self.assertRaisesRegex(SystemExit, 'stop'):

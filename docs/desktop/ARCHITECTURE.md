@@ -39,8 +39,8 @@ credential namespace includes the API origin. `AiClient` selects hosted transpor
 only when enabled, with no automatic fallback to a personal paid key. Conversation
 and word lookup serialize only whitelisted language context; paths stay local.
 Changing account mode cancels in-flight study work. Hosted prompts/model selection
-belong to the server. The default connection targets the invited staging preview;
-CMake's `NEDEN_CLOUD_API_ORIGIN` and `NEDEN_CLOUD_WEBSITE_ORIGIN` configure deployments.
+belong to the server. The default connection targets the public Neden Cloud service.
+Set CMake's `NEDEN_CLOUD_API_ORIGIN` and `NEDEN_CLOUD_WEBSITE_ORIGIN` to build against a different deployment.
 
 ## Presentation and platform boundaries
 

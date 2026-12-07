@@ -45,6 +45,7 @@ public:
     void invalidateContext();
     void setHostedAccount(HostedAccount *account) { aiClient.setHostedAccount(account); }
     void setWordLookup(const WordLookup &lookup) { wordLookup = &lookup; }
+    void setLunaCredentialReader(AiClient::CredentialReader reader) { lunaCredentialReader = std::move(reader); }
 signals:
     void changed();
     void replyStarted();
@@ -63,6 +64,7 @@ private:
     }
     AppSettings &settings;
     AiClient aiClient;
+    AiClient::CredentialReader lunaCredentialReader;
     QString alternateEndpoint;
     QPointer<QNetworkReply> aiReply;
     const WordLookup *wordLookup = nullptr;

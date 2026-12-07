@@ -28,6 +28,9 @@ public:
           explanations(preferences, reader, this, alternateApi),
           subtitleAcquisition(directory, preferences, reader, this, subtitleApi), wordLookup(reader, this),
           trackTools(directory, preferences, reader, this), lookupHistory(directory, preferences) {
+        preferences.setCredentialReader(reader);
+        connect(&preferences, &AppSettings::aiConnectionVerified, &hostedAccount,
+                [this] { hostedAccount.setEnabled(false); });
         connect(&preferences, &AppSettings::changed, &wordLookup, &WordLookup::cancel);
         explanations.setHostedAccount(&hostedAccount);
         explanations.setWordLookup(wordLookup);
