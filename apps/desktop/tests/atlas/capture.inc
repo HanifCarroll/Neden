@@ -354,7 +354,7 @@ void NativeUiChecks::captureAtlas() {
     QVERIFY(item("guidedAiProviderChoice")->isVisible());
     QVERIFY(item("testAiConnection")->isVisible());
     QVERIFY(!item("advancedAiSettings")->property("expanded").toBool());
-    if (requested.contains("settings-ai-provider")) {
+    if (remaining.contains("settings-ai-provider")) {
         auto *providerChoice = item("guidedAiProviderChoice");
         QVERIFY(providerChoice->setProperty("currentIndex", 0));
         QVERIFY(QMetaObject::invokeMethod(providerChoice, "activated", Q_ARG(int, 0)));
