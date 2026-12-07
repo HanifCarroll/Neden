@@ -13,17 +13,17 @@ public:
         QVariantMap card;
         bool rejectedParts = false;
     };
-    static QString prompt();
+    static QString prompt(const QString &profile = {});
     static ChatRequest request(const QStringList &words, const QJsonObject &context, const QString &endpoint,
                                const QString &model, bool noKeyRequired);
-    void reset(const QStringList &words);
+    void reset(const QStringList &words, const QString &profile = {});
     void append(const QByteArray &bytes);
     QMap<QString, Entry> entries() const;
     bool complete() const;
 private:
     QStringList expectedWords;
     QByteArray pending;
-    QString content;
+    QString content, languageProfile;
     qsizetype receivedBytes = 0;
     bool ended = false;
     bool stopped = false;

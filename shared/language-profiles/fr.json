@@ -1,0 +1,14 @@
+{
+  "aliases": [
+    "french",
+    "fra",
+    "fre",
+    "français"
+  ],
+  "guide": "Show transparent verb stems and endings (parlons: parl + ons). Explain elision or liaison only where it helps a learner understand the line.",
+  "kinds": [
+    "stem",
+    "suffix"
+  ],
+  "reading": ""
+}

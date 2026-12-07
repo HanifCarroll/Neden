@@ -25,7 +25,10 @@ public:
     ExplanationSession(AppSettings &settings, AiClient::CredentialReader credentialReader,
                        QObject *parent = nullptr, QString alternateApiEndpoint = "https://api.openai.com/v1");
     ~ExplanationSession() override { stop(); }
-    QString answer() const { return ExplanationResponse::markdown(answerText, false); }
+    QString answer() const {
+        return ExplanationResponse::markdown(answerText, false,
+                                             activeTarget ? activeTarget->languageProfile : QString());
+    }
     QString subject() const { return subjectText; }
     QString sourceCue() const { return subjectContext; }
     QVariantList turns() const;

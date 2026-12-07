@@ -1,0 +1,15 @@
+{
+  "aliases": [
+    "german",
+    "deu",
+    "ger",
+    "deutsch"
+  ],
+  "guide": "Split clear compounds (Krankenhaus: Kranken + haus). Explain separable verb prefixes, noun gender, and case when they help with this use.",
+  "kinds": [
+    "stem",
+    "suffix",
+    "link"
+  ],
+  "reading": ""
+}

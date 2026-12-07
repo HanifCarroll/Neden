@@ -1,0 +1,42 @@
+{
+  "generic": {
+    "explanation": "e0911ff1ac26500fecf92636d9cb1b1784a4e9ea683aefa224e965d372380983",
+    "word": "3b3a55d00aa79c1cc3a9af77eb3aaaa13253939fee2234f45a5435806bf84915",
+    "wordLine": "009c6bbf9902426123fa27ae9d4feb36d331b0ff70c409ecf925672e5399d7f3"
+  },
+  "tr": {
+    "explanation": "b52100d3a5e02f6ac5924d9078c6656e938710148428cf68693f3a63b8612a2e",
+    "word": "9fb732fbe7d8c884a8f1f5e80c0da6756d91fa5076febc49e24ee99b65b500a3",
+    "wordLine": "a626ea8351c2b75ad129955869d83580f2e76dc3aaad4e2fc6e8722405e0552b"
+  },
+  "no": {
+    "explanation": "a9a7a2719c978f37c387e75117ee8f3bd5e928fdc5bedb8840111dcfb4b42173",
+    "word": "b20af5ffe3a8f169af05cf8e1042743fcf857588ea18909c93fb8856b537d9db",
+    "wordLine": "c826c1c2a66419ed4f4a8a0c02b33b5ddd2f4bbdd7b1f1b81a91def48c294c32"
+  },
+  "es": {
+    "explanation": "25b39c9ed1e818197dd8f391449786fc893341fb4be64bcbe26d2c78cf1ad443",
+    "word": "79ad4e1b1ab0030f805c1e96a1692abbdacb95c4f0f32aae4b917fce1bfb7340",
+    "wordLine": "6141ae5f2158808e2ffa0d7c60820187e6d09162606a55b11f4d7c85228bdb1a"
+  },
+  "fr": {
+    "explanation": "c2e85eeaa2aa7be518b133c1ebd830946d89037568a16f56907b39e1c8295bb8",
+    "word": "f2a30da230de50978881a34fd70185924210125fd3da019e86edd0b8d3dcf3bc",
+    "wordLine": "b94772db20aed4410968d32037b46009feeda6779ea72139df499c589469dc5e"
+  },
+  "de": {
+    "explanation": "404a7fc40f9ab2ba390b538ba7abaab8c4ec0885c15d035c2ac7a77bb7a06d5d",
+    "word": "7b48218d5b1271abc72bc2ebbdf354fa94b502082db7e58003ccd158bd30dfbb",
+    "wordLine": "012255f8651a17cdd66d3ca7c06a5426382744df32fb51414c5da83646b3f402"
+  },
+  "ja": {
+    "explanation": "6ff275377987a7e7fe700cec740435daee34d9bd8412760cd8c368ac71ec8d8a",
+    "word": "8e21241a2e178b62b2731877973893ec1338ce298d0014b7e02dd4ed4bd6fe27",
+    "wordLine": "83cd65f28fdfc6ce172a3060e9d59754d2db4998ff30427a9835055b66e0d06e"
+  },
+  "ko": {
+    "explanation": "4fe30126efa5b6f81dbc7c76f7d9b0322c5d3ffacb28b47b910a2ed6bc5ba33d",
+    "word": "6b43a415b506e2b5b52b7181c0cb951e5a1edd735f2388b4191677eef88739c8",
+    "wordLine": "d858c3f9bd57a68a734340160cfbeb432c6e8a94d217b066ca2405d91e67e7f2"
+  }
+}

@@ -219,7 +219,7 @@ QVariantList ExplanationSession::turns() const {
     for (qsizetype index = 0; index < turns.size(); ++index) {
         auto turn = turns.at(index).toMap();
         const auto answer = turn.value("answer").toString();
-        turn.insert("breakdown", index == 0 ? ExplanationResponse::breakdownEntries(answer, repairedGlosses)
+        turn.insert("breakdown", index == 0 ? ExplanationResponse::breakdownEntries(answer, repairedGlosses, activeTarget ? activeTarget->languageProfile : QString())
                                             : ExplanationResponse::breakdownEntries(answer));
         turns[index] = turn;
     }
@@ -229,7 +229,7 @@ QVariantList ExplanationSession::turns() const {
 void ExplanationSession::repairBreakdown() {
     if (!activeTarget || !wordLookup)
         return;
-    const auto rejected = ExplanationResponse::rejectedGlossWords(answerText);
+    const auto rejected = ExplanationResponse::rejectedGlossWords(answerText, activeTarget ? activeTarget->languageProfile : QString());
     const auto &cue = activeTarget->sourceCue;
     if (rejected.isEmpty() || cue.isEmpty() || cue.size() > 4000)
         return;
@@ -256,7 +256,7 @@ void ExplanationSession::repairBreakdown() {
 
     try {
         context.insert("selection", words.first());
-        glossBatch.reset(words);
+        glossBatch.reset(words, context.value("languageProfile").toString());
         auto *reply = aiClient.post(WordBatch::request(words, context, endpoint, model, noKeyRequired));
         glossReply = reply;
         connect(reply, &QNetworkReply::readyRead, this, &ExplanationSession::consumeGlossRepair);

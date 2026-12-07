@@ -1,0 +1,13 @@
+{
+  "aliases": [
+    "spanish",
+    "spa",
+    "español"
+  ],
+  "guide": "Show productive verb inflections and attached object pronouns (dámelo: dá + me + lo). Label tense, mood, person, or pronoun role using the subtitle context.",
+  "kinds": [
+    "stem",
+    "suffix"
+  ],
+  "reading": ""
+}

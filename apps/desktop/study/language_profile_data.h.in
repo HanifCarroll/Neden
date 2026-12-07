@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr auto nedenProfileData = R"NEDEN(@NEDEN_LANGUAGE_DATA@)NEDEN";

@@ -302,7 +302,7 @@ Rectangle {
                 Label {
                     objectName: "wordGrammar"
                     visible: text.length > 0
-                    text: stage.session.study.words.partOfSpeech
+                    text: [stage.session.study.words.partOfSpeech, stage.session.study.words.reading].filter(Boolean).join(" · ")
                     textFormat: Text.PlainText
                     color: Theme.muted
                     font.pixelSize: Theme.caption

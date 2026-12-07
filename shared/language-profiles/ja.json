@@ -1,0 +1,13 @@
+{
+  "aliases": [
+    "japanese",
+    "jpn",
+    "日本語"
+  ],
+  "guide": "Use lexical Japanese words in the breakdown. Show productive verb endings and attached particles only when they belong to the word as written.",
+  "kinds": [
+    "stem",
+    "suffix"
+  ],
+  "reading": "Give the contextual kana reading in the optional reading string for words containing kanji."
+}

@@ -22,6 +22,21 @@ LearningSession::LearningSession(PlaybackEngine *playback, QObject *parent)
     // A replacement can settle synchronously while the session is still updating its tracks.
     connect(playbackEngine, &PlaybackEngine::primarySubtitleSelectionSettled, this,
             &LearningSession::publishMediaOpened, Qt::QueuedConnection);
+    studyInteraction.setSubtitleLanguageReader([this](SubtitleRole role) -> QString {
+        auto id = role == SubtitleRole::Primary ? nativePrimary : nativeSecondary;
+        if (id.isEmpty() || id == "no") {
+            const auto path = subtitleTimeline.path(role);
+            if (path.isEmpty()) return {};
+            id = embeddedTrackPaths.key(path);
+        }
+        if (id.isEmpty()) return {};
+        for (const auto &entry : playbackEngine->tracks()) {
+            const auto track = entry.toMap();
+            if (track.value("type") == "sub" && track.value("id").toString() == id)
+                return track.value("lang").toString();
+        }
+        return {};
+    });
     connect(&studyInteraction, &StudyInteraction::selectionChanged, this, &LearningSession::selectionChanged);
     connect(&studyInteraction, &StudyInteraction::started, this, &LearningSession::stopReplay);
     connect(&studyInteraction, &StudyInteraction::explanationRequested, this,

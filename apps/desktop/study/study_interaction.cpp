@@ -1,4 +1,5 @@
 #include "study_interaction.h"
+#include "language_profile.h"
 #include <QFileInfo>
 #include <stdexcept>
 #include <QJsonDocument>
@@ -48,7 +49,8 @@ void StudyInteraction::setServices(StudyServices *value) {
                     !document.isObject()
                         ? response
                         : ExplanationResponse::markdown(
-                              QString::fromUtf8(QJsonDocument(fields).toJson(QJsonDocument::Compact)), false);
+                              QString::fromUtf8(QJsonDocument(fields).toJson(QJsonDocument::Compact)), false,
+                              pendingExplanation.take("languageProfile").toString());
                 result = {{"translation", translation}, {"breakdown", breakdown}};
             }
             studyServices->history()->complete(pendingExplanation, result);
@@ -69,6 +71,13 @@ StudyTarget StudyInteraction::capture(const QString &text, SubtitleRole role) co
     target.role = role;
     target.mediaPath = mediaPath;
     target.sourceLanguage = settings.sourceLanguage();
+    auto profileTag = settings.sourceLanguageCode();
+    if (profileTag == "auto" || role == SubtitleRole::Secondary) {
+        profileTag = subtitleLanguage ? subtitleLanguage(role) : QString();
+        if (profileTag.isEmpty())
+            profileTag = QFileInfo(timeline.path(role)).completeBaseName().section('.', -1);
+    }
+    target.languageProfile = LanguageProfile::resolve(profileTag);
     target.explanationLanguage = settings.explanationLanguage();
     target.historyCueText = timeline.text(target.positionMs, SubtitleRole::Primary);
     const auto otherRole = role == SubtitleRole::Primary ? SubtitleRole::Secondary : SubtitleRole::Primary;
@@ -103,6 +112,7 @@ void StudyInteraction::select(const QString &text, bool secondary) {
 }
 void StudyInteraction::requestExplanation(const StudyTarget &target) {
     pendingExplanation = studyServices->history()->begin("line", target);
+    if (!pendingExplanation.isEmpty()) pendingExplanation.insert("languageProfile", target.languageProfile);
     studyServices->explanation()->explainTarget(target);
     emit explanationRequested();
 }

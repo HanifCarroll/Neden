@@ -61,6 +61,18 @@ private slots:
         video.write("fixture");
         video.close();
         StudyServices study(directory.path(), [](const QString &) { return QByteArray(); });
+        QTcpServer provider;
+        QVERIFY(provider.listen(QHostAddress::LocalHost));
+        QByteArray request;
+        connect(&provider, &QTcpServer::newConnection, &provider, [&] {
+            auto *socket = provider.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, &provider, [&, socket] {
+                request += socket->readAll();
+            });
+        });
+        QVERIFY(study.settings()->configure(QString("http://127.0.0.1:%1").arg(provider.serverPort()),
+                                            "fixture", "https://example.org/%s", false));
+        QVERIFY(study.settings()->configureLearning({{"noKeyRequired", true}, {"sourceLanguage", "auto"}}));
         study.subtitleTools()->setDecoder([](const QString &, int stream, const std::atomic_bool &) {
             return QVector<Cue>{{1000, 3000, QString("Stream %1").arg(stream), {}}};
         });
@@ -69,7 +81,7 @@ private slots:
         session.setStudyServices(&study);
         session.openVideo(QUrl::fromLocalFile(video.fileName()));
         playback.setTracks(
-            {QVariantMap{{"type", "sub"}, {"id", "1"}, {"ff-index", 2}, {"label", "English"}}});
+            {QVariantMap{{"type", "sub"}, {"id", "1"}, {"ff-index", 2}, {"label", "Norwegian"}, {"lang", "nob"}}});
         session.setSubtitleDelay(1.5, false);
         session.chooseTrack("embedded:1", false);
         QTRY_COMPARE(session.cueModel()->rowCount(), 1);
@@ -77,7 +89,11 @@ private slots:
         QCOMPARE(session.cueModel()->entries().first().text, QString("Stream 2"));
         QCOMPARE(playback.options[PlaybackEngine::Option::PrimarySubtitle].toString(), QString("no"));
         QCOMPARE(session.subtitleTracks().size(), 1);
-        QCOMPARE(session.subtitleTracks().first().toMap().value("name").toString(), QString("English"));
+        QCOMPARE(session.subtitleTracks().first().toMap().value("name").toString(), QString("Norwegian"));
+        session.seek(3);
+        session.lookupWordAt("Stream 2", 3);
+        QTRY_VERIFY(request.contains("sykehus"));
+        session.closeWordCard();
         session.prepareSubtitleTools(false);
         study.subtitleTools()->matchLines(0, 4.0);
         study.subtitleTools()->applyRepair();

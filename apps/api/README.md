@@ -39,8 +39,8 @@ API-key mode remain independent.
   request lifecycle. The server chooses the provider, model, prompts, and output
   limits. Definitive provider rejection restores allowance; uncertain outcomes,
   including disconnects, remain charged to prevent retries from bypassing limits.
-- `prompts.ts` contains a snapshot of the desktop teaching instructions. Review
-  both copies when changing prompts; they are not automatically synchronized.
+- The desktop and Worker read the same [language profiles](../../docs/desktop/LANGUAGE_PROFILES.md).
+  Legacy hosted requests without a profile ID preserve their original prompts.
 
 No prompt, answer, video, or subtitle file is persisted by the service. Operation
 IDs and token counts support allowance enforcement. Usage retention is 100 days;

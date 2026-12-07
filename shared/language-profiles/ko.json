@@ -1,0 +1,13 @@
+{
+  "aliases": [
+    "korean",
+    "kor",
+    "한국어"
+  ],
+  "guide": "Show clearly separable Korean case particles and verb endings (학교에서: 학교 + 에서). Preserve exact Hangul spelling and explain speech level when useful. Keep a space-delimited Korean word as one breakdown entry with its particles. Use reading on that entry. Example: {\"word\":\"학교에서\",\"text\":\"at school\",\"parts\":[[\"학교\",\"school\",\"stem\"],[\"에서\",\"at\",\"suffix\"]],\"reading\":\"hakgyoeseo\"}.",
+  "kinds": [
+    "stem",
+    "suffix"
+  ],
+  "reading": "Give the contextual Revised Romanization in the optional reading string."
+}
