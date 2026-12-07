@@ -81,12 +81,14 @@ const cfBeaconToken = import.meta.env.PUBLIC_CF_BEACON_TOKEN
           GitHub
         </a>
         <a href="/privacy/">Privacy</a>
+        {import.meta.env.PUBLIC_API_URL && <a href="/terms/">Terms</a>}
         <a href="https://hanifcarroll.com">Built by Hanif Carroll</a>
       </div>
     </footer>
     <script>
       import { initNedenAnalytics } from "../lib/analytics"
-      initNedenAnalytics(import.meta.env.PUBLIC_POSTHOG_KEY)
+      if (!/^\/account(?:\/|$)/.test(window.location.pathname))
+        initNedenAnalytics(import.meta.env.PUBLIC_POSTHOG_KEY)
     </script>
   </body>
 </html>

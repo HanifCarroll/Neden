@@ -58,10 +58,10 @@ export async function authenticate(request: Request, env: Env) {
     subject = session.user.id;
   }
   const user = await env.DB.prepare(
-    "SELECT emailVerified FROM user WHERE id = ?",
+    "SELECT email, emailVerified FROM user WHERE id = ?",
   )
     .bind(subject)
-    .first<{ emailVerified: number }>();
+    .first<{ email: string; emailVerified: number }>();
   if (!user?.emailVerified)
     throw new ServiceError(
       401,
@@ -92,7 +92,7 @@ export async function authenticate(request: Request, env: Env) {
       "account_deleted",
       "Your account is being deleted.",
     );
-  return { id: subject, subject };
+  return { id: subject, email: user.email };
 }
 
 // Test payments must never grant publicly available access to a paid AI provider.

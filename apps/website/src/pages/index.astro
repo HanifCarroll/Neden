@@ -34,7 +34,7 @@ const features = [
   { icon: Layers, text: "Word & suffix breakdowns" },
   { icon: Repeat2, text: "One-click line replay" },
   { icon: Film, text: "Powered by mpv (MKV, MP4, SRT, ASS)" },
-  { icon: ShieldCheck, text: "100% local & telemetry-free" },
+  { icon: ShieldCheck, text: "Local playback & zero desktop telemetry" },
 ]
 ---
 
@@ -64,6 +64,12 @@ const features = [
       Free &amp; open source · macOS (Apple Silicon), Windows, Linux · Zero
       telemetry · Bring your own videos
     </p>
+    {import.meta.env.PUBLIC_API_URL === "https://neden-api.hanifcarroll.com" && (
+      <p>
+        Playback is free. <a href="/account/?mode=register">Try Neden Cloud free</a>,
+        then subscribe for $10/month or use your own AI key.
+      </p>
+    )}
     <figure class="hero-figure">
       <a
         href="/images/player.webp"

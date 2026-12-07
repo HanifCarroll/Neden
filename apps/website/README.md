@@ -25,9 +25,10 @@ archive for a button that promises an installer.
 ## Deployment
 
 Authenticate Wrangler to the Cloudflare account that manages `hanifcarroll.com`,
-then run `bun run --cwd apps/website deploy`. The checked-in configuration serves
-`dist` as static assets at `neden.hanifcarroll.com`; no server, database, or secrets
-are needed in the site. Account credentials stay outside Git. Verify the live
+then run `bun run --cwd apps/website deploy:production` once the Cloud API is
+live. This builds the site with the production API URL before deploying `dist`
+to `neden.hanifcarroll.com`. Use `deploy` for the player-only site before Cloud
+opens. Account credentials stay outside Git. Verify the live
 homepage, platform links, privacy/installation pages, and 404 after deployment.
 
 Screenshot provenance is in `docs/website/sample-media/README.md`; the show imagery

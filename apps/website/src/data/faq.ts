@@ -22,7 +22,7 @@ export const questions = [
   {
     question: "Do I need an AI account?",
     answer:
-      "Playing videos, reading subtitles, and replaying lines work without AI. Word definitions, explanations, and follow-up questions use a provider you configure with your own API key, or a compatible endpoint. Your provider may charge for those requests.",
+      "Playing videos, reading subtitles, and replaying lines work without AI. For word definitions, explanations, and follow-ups, use Neden Cloud when it is available, bring your own API key, or connect a compatible endpoint. Your own provider may charge for requests.",
   },
   {
     question: "Where does my data go?",
