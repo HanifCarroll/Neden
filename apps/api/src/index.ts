@@ -6,13 +6,14 @@ import { identity, desktopClientId } from "./identity";
 import { billingPortal, stripeClient } from "./billing";
 import { boundedText } from "./http";
 import { study } from "./study";
+import { trialAvailable, trialLimits } from "./trial";
 import type { Env } from "./environment";
 import Stripe from "stripe";
 export { AccountUsage } from "./usage";
 
 const app = new Hono<{
   Bindings: Env;
-  Variables: { account: { id: string; subject: string } };
+  Variables: { account: { id: string; email: string } };
 }>();
 app.use("*", async (c, next) => {
   c.header("Cache-Control", "no-store");
@@ -41,11 +42,12 @@ app.get("/v1/config", (c) =>
     website: c.env.WEBSITE_ORIGIN,
     billingAvailable:
       !!c.env.STRIPE_PRICE_ID &&
-      !!c.env.STRIPE_SECRET_KEY &&
+      (c.env.BILLING_LIVE === "true" ? /^(rk|sk)_live_/ : /^(rk|sk)_test_/).test(c.env.STRIPE_SECRET_KEY ?? "") &&
       !!c.env.DEEPSEEK_API_KEY &&
       !!c.env.STRIPE_WEBHOOK_SECRET &&
       c.env.AI_ENABLED === "true",
     sandbox: c.env.BILLING_LIVE !== "true",
+    trial: c.env.AI_ENABLED === "true" && c.env.DEEPSEEK_API_KEY ? trialLimits(c.env) : null,
   }),
 );
 app.post("/v1/billing/webhook", async (c) => {
@@ -122,15 +124,17 @@ app.get("/v1/account", async (c) => {
   )
     .bind(accountId)
     .first<{ stripe_customer_id: string | null }>();
+  const trial = hasSandboxAccess(c.env, accountId) &&
+    await trialAvailable(c.env, c.get("account"));
   return c.json({
-    ...(await usage.summary()),
+    ...(await usage.summary(trial)),
     hasBillingAccount: !!billing?.stripe_customer_id,
     canSubscribe: hasSandboxAccess(c.env, accountId),
   });
 });
 app.post("/v1/study", (c) => {
   requireSandboxAccess(c.env, c.get("account").id);
-  return study(c.req.raw, c.env, c.get("account").id, c.executionCtx);
+  return study(c.req.raw, c.env, c.get("account").id, c.executionCtx, c.get("account").email);
 });
 app.post("/v1/billing/checkout", async (c) => {
   const id = c.get("account").id;

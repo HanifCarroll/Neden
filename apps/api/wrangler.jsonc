@@ -53,6 +53,9 @@
         "GLOBAL_DAILY_REQUEST_LIMIT": "2000",
         "MONTHLY_WORD_LIMIT": "1000",
         "MONTHLY_EXPLANATION_LIMIT": "300",
+        "TRIAL_WORD_LIMIT": "200",
+        "TRIAL_EXPLANATION_LIMIT": "30",
+        "GLOBAL_DAILY_TRIAL_LIMIT": "150",
         "STRIPE_PRICE_ID": "price_1UUvDSK7alsSe3q54tjIZBWt",
         "EMAIL_FROM": "accounts@mail.neden.hanifcarroll.com",
         "STRIPE_PORTAL_CONFIGURATION_ID": "bpc_1UUw5RK7alsSe3q5D5bt2XlG"
@@ -87,6 +90,61 @@
           ]
         }
       ]
+    },
+    "production": {
+      "name": "neden-api-production",
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": {
+        "WEBSITE_ORIGIN": "https://neden.hanifcarroll.com",
+        "API_ORIGIN": "https://neden-api.hanifcarroll.com",
+        "AI_ENABLED": "true",
+        "BILLING_LIVE": "true",
+        "GLOBAL_DAILY_REQUEST_LIMIT": "2000",
+        "MONTHLY_WORD_LIMIT": "1000",
+        "MONTHLY_EXPLANATION_LIMIT": "300",
+        "TRIAL_WORD_LIMIT": "200",
+        "TRIAL_EXPLANATION_LIMIT": "30",
+        "GLOBAL_DAILY_TRIAL_LIMIT": "1000",
+        "DAILY_USAGE_ALERT_THRESHOLD": "800",
+        "EMAIL_FROM": "accounts@mail.neden.hanifcarroll.com"
+      },
+      "routes": [
+        {
+          "pattern": "neden-api.hanifcarroll.com",
+          "custom_domain": true
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "ACCOUNT_USAGE",
+            "class_name": "AccountUsage"
+          }
+        ]
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "neden-production",
+          "database_id": "c28b114d-9373-4d6c-8ade-a15b4d6d5f9a",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "send_email": [
+        {
+          "name": "EMAIL",
+          "allowed_sender_addresses": [
+            "accounts@mail.neden.hanifcarroll.com"
+          ]
+        }
+      ],
+      "observability": {
+        "enabled": true,
+        "logs": {
+          "invocation_logs": false
+        }
+      }
     }
   }
 }

@@ -218,6 +218,38 @@ void NativeUiChecks::captureAtlas() {
     const auto word = [&] { return wordPoint(subtitle, cue.indexOf("dalmışım") + 2); };
     study->account()->setEnabled(false);
     configureStudyResponses(server);
+    if (remaining.contains("word-reading")) {
+        const auto path = fixtures.filePath("reading.ja.srt");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QString japanese = QStringLiteral("学校");
+        file.write("1\n00:00:00,000 --> 00:00:13,000\n" + japanese.toUtf8() + "\n");
+        file.close();
+        const auto savedSettings = study->settings()->learningSettings();
+        auto automatic = savedSettings;
+        automatic.insert("sourceLanguage", "auto");
+        QVERIFY(study->settings()->configureLearning(automatic));
+        session->openSubtitles(QUrl::fromLocalFile(path));
+        QTRY_COMPARE(session->subtitle(), japanese);
+        server.wordOverrides.insert(japanese, QJsonObject{{"meaning", "school"}, {"partOfSpeech", "noun"},
+                                                         {"reading", "がっこう"}, {"parts", QJsonArray{}}});
+        session->lookupWordAt(japanese, 1);
+        QTRY_COMPARE(study->words()->state(), QString("complete"));
+        QVERIFY(item("wordGrammar")->property("text").toString().contains(QStringLiteral("がっこう")));
+        click("wordDetailsButton");
+        QTRY_COMPARE(study->words()->detailsState(), QString("complete"));
+        QVERIFY(item("wordGrammar")->property("text").toString().contains(QStringLiteral("がっこう")));
+        if (snap("word-reading"))
+            return;
+        click("closeWordCardButton");
+        session->lookupWordAt(japanese, 1);
+        QTRY_VERIFY(item("wordGrammar")->property("text").toString().contains(QStringLiteral("がっこう")));
+        click("closeWordCardButton");
+        QVERIFY(study->settings()->configureLearning(savedSettings));
+        session->openSubtitles(QUrl::fromLocalFile(fixtures.filePath("Turkish.srt")));
+        QTRY_COMPARE(session->subtitle(), cue);
+    }
+    const auto wordRequestsBeforeHover = server.requests;
     const auto verbParts =
         QJsonArray{QJsonArray{"dal", "get absorbed", "stem"}, QJsonArray{"mış", "inferred past", "suffix"},
                    QJsonArray{"ı", "I", "suffix"}, QJsonArray{"m", "I", "suffix"}};
@@ -244,7 +276,7 @@ void NativeUiChecks::captureAtlas() {
             .toJson(QJsonDocument::Compact));
     QTest::mouseMove(window, word());
     QTRY_VERIFY(visualItem(subtitle, "subtitleWordHover") && explain->isVisible());
-    QCOMPARE(server.requests, 0);
+    QCOMPARE(server.requests, wordRequestsBeforeHover);
     if (snap("word-hover"))
         return;
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, word());

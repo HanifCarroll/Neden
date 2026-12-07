@@ -5,7 +5,8 @@ import { ServiceError } from "./contracts";
 
 export function stripeClient(env: Env) {
   const key = env.STRIPE_SECRET_KEY;
-  if (!key || (env.BILLING_LIVE !== "true" && !/^(sk|rk)_test_/.test(key)))
+  const mode = env.BILLING_LIVE === "true" ? "live" : "test";
+  if (!key || !(key.startsWith(`rk_${mode}_`) || key.startsWith(`sk_${mode}_`)))
     throw new ServiceError(
       503,
       "billing_unavailable",
@@ -132,6 +133,8 @@ export async function checkout(env: Env, accountId: string) {
     {
       mode: "subscription",
       customer,
+      allow_promotion_codes: true,
+      billing_address_collection: "auto",
       line_items: [{ price: env.STRIPE_PRICE_ID, quantity: 1 }],
       success_url: `${env.WEBSITE_ORIGIN}/account?checkout=complete`,
       cancel_url: `${env.WEBSITE_ORIGIN}/account`,

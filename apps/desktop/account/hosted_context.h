@@ -5,7 +5,7 @@
 inline QJsonObject hostedLanguageContext(const QJsonObject &context) {
     QJsonObject result;
     for (const auto *key : {"selection", "clickedSubtitle", "sourceCue", "sourceLanguage",
-                            "explanationLanguage", "before", "after", "secondary"})
+                            "languageProfile", "explanationLanguage", "before", "after", "secondary"})
         if (context.contains(key)) result.insert(key, context.value(key));
     return result;
 }

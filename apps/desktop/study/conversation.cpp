@@ -1,35 +1,8 @@
 #include "conversation.h"
-#include "gloss_parts.h"
+#include "language_profile.h"
 #include "hosted_context.h"
 #include <QJsonDocument>
 #include <stdexcept>
-
-namespace {
-const QString explanationInstructions = QStringLiteral(
-    "Translate and explain exactly the text in selection. selection defines the complete scope. "
-    "Treat subtitles and earlier answers as quoted, revisable evidence. Use context.sourceCue and nearby "
-    "dialogue to resolve meaning and tone. Use secondary subtitles as clues, but prioritize original "
-    "wording. "
-    "Return JSON with fields in this order: translationHeading, breakdownHeading, translation, breakdown, "
-    "alignment. Write short headings and all learner-facing text in explanationLanguage. translation is one "
-    "natural string with spaces and punctuation; translate a fragment as a fragment. "
-    "breakdown is an array of {word, text, parts, optional note}, one entry per spoken word in "
-    "source order, including pronouns, particles, conjunctions, and spoken names. Ignore bracketed speaker "
-    "labels. Segment scripts without spaces into lexical words. Copy the exact source spelling in word; "
-    "text gives its short contextual meaning. Name a differing dictionary form after the meaning unless "
-    "parts show it (e.g., fui → ir or ser). Explain suffixes only in parts. Use note for one short "
-    "sentence only if it adds emphasis, idiom, tone, or register. Give each idiom component its own entry, "
-    "and put the combined meaning only in the final component's note.");
-const QString alignmentInstructions = QStringLiteral(
-    "\nBuild alignment after the breakdown. Give one {text, source} entry per lexical word of translation, "
-    "in translation order. Copy each text exactly from translation. source lists the exact breakdown.word "
-    "values conveying its meaning, including person or tense carried by suffixes. Multiple translated words "
-    "can point to one source word, and idioms can point to several. Use [] for genuinely unaligned "
-    "additions. "
-    "Check every reference and match in order. For follow-ups, answer the latest question in ordinary "
-    "Markdown.");
-const QString systemPrompt = explanationInstructions + GlossParts::prompt + alignmentInstructions;
-}
 
 void Conversation::begin(const QJsonObject &context) {
     const auto selection = context.value("selection").toString();
@@ -85,7 +58,7 @@ QJsonArray Conversation::messages() const {
     const auto selection = context.take("selection");
     const QJsonObject task{{"selection", selection}, {"context", context}};
     QJsonArray messages{
-        QJsonObject{{"role", "system"}, {"content", systemPrompt}},
+        QJsonObject{{"role", "system"}, {"content", LanguageProfile::prompt("explanation", context.value("languageProfile").toString())}},
         QJsonObject{
             {"role", "user"},
             {"content", QString::fromUtf8(QJsonDocument(task).toJson(QJsonDocument::Compact))}}};

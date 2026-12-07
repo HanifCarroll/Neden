@@ -24,6 +24,12 @@ export interface Env {
   STRIPE_PORTAL_CONFIGURATION_ID?: string;
   BILLING_LIVE: string;
   SANDBOX_ACCOUNT_IDS?: string;
+  TRIAL_EMAIL_SECRET?: string;
+  TRIAL_WORD_LIMIT?: string;
+  TRIAL_EXPLANATION_LIMIT?: string;
+  GLOBAL_DAILY_TRIAL_LIMIT?: string;
+  DAILY_USAGE_ALERT_THRESHOLD?: string;
+  ALERT_EMAIL?: string;
   MONTHLY_WORD_LIMIT: string;
   MONTHLY_EXPLANATION_LIMIT: string;
 }

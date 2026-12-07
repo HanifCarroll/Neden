@@ -7,6 +7,7 @@ const context = z
     clickedSubtitle: z.string().max(4000).optional(),
     sourceCue: z.string().max(8000).optional(),
     sourceLanguage: z.string().max(80),
+    languageProfile: z.string().max(20).optional(),
     explanationLanguage: z.string().max(80),
     before: z.unknown().optional(),
     after: z.unknown().optional(),

@@ -1,10 +1,37 @@
 #include "conversation.h"
+#include "language_profile.h"
+#include <QCryptographicHash>
+#include <QFile>
 #include <QJsonDocument>
 #include <QtTest>
 
 class ConversationTests : public QObject {
     Q_OBJECT
 private slots:
+    void matchesSharedPromptHashes() {
+        QFile baseline(QStringLiteral(NEDEN_LANGUAGE_PROMPT_BASELINE));
+        QVERIFY(baseline.open(QIODevice::ReadOnly));
+        const auto expected = QJsonDocument::fromJson(baseline.readAll()).object();
+        for (const auto *id : {"generic", "tr", "no", "es", "fr", "de", "ja", "ko"}) {
+            const auto profile = expected.value(id).toObject();
+            for (const auto *name : {"explanation", "word", "wordLine"}) {
+                const auto prompt = LanguageProfile::prompt(QString::fromLatin1(name), QString::fromLatin1(id));
+                QCOMPARE(QCryptographicHash::hash(prompt.toUtf8(), QCryptographicHash::Sha256).toHex(),
+                         profile.value(name).toString().toLatin1());
+            }
+        }
+    }
+    void resolvesLanguageAndValidatesExactSpelling() {
+        QCOMPARE(LanguageProfile::resolve("nb-NO"), QStringLiteral("no"));
+        QCOMPARE(LanguageProfile::resolve("jpn"), QStringLiteral("ja"));
+        QCOMPARE(LanguageProfile::resolve("Dutch"), QStringLiteral("generic"));
+        QVERIFY(LanguageProfile::prompt("wordLine", "no").contains("sykehus"));
+        QVERIFY(!LanguageProfile::prompt("wordLine", "generic").contains("Turkish"));
+        const QJsonArray parts{QJsonArray{"syke", "ill", "stem"}, QJsonArray{"hus", "house", "stem"}};
+        QCOMPARE(LanguageProfile::displayed("no", "sykehus", parts).size(), 2);
+        QVERIFY(LanguageProfile::displayed("no", "sykehusene", parts).isEmpty());
+        QVERIFY(LanguageProfile::displayed("generic", "sykehus", parts).isEmpty());
+    }
     void languageContextSurvivesAcrossDifferentWritingSystems() {
         for (const auto &context : QList<QJsonObject>{
                  {{"selection", "你好"}, {"sourceLanguage", "Chinese"}, {"explanationLanguage", "Arabic"}},

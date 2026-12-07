@@ -179,7 +179,7 @@ private slots:
         StudyServices study(directory.path(), [](const QString &) { return QByteArray(); });
         QVERIFY(study.settings()->configure(server.origin(), "fixture", "https://example.org/%s", false));
         QVERIFY(
-            study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}}));
+            study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}, {"sourceLanguage", "Turkish"}}));
         HistoryPlayback playback;
         SubtitleTimeline timeline;
         timeline.replacePrimary({{0, 4000, "O yeni gazetedir.", {}}});
@@ -317,7 +317,7 @@ private slots:
         StudyServices study(directory.path(), [](const QString &) { return QByteArray(); });
         QVERIFY(study.settings()->configure(server.origin(), "fixture", "https://example.org/%s", false));
         QVERIFY(
-            study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}}));
+            study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}, {"sourceLanguage", "Turkish"}}));
         HistoryPlayback playback;
         SubtitleTimeline timeline;
         timeline.replacePrimary({{0, 4000, "gidiyoruz", {}}});
@@ -359,7 +359,7 @@ private slots:
              "parts":[["gazete","newspaper","stem"],["dir","is","suffix"]]}]})"));
         StudyServices study(directory.path(), [](const QString &) { return QByteArray(); });
         QVERIFY(study.settings()->configure(server.origin(), "fixture", "https://example.org/%s", false));
-        QVERIFY(study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}}));
+        QVERIFY(study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}, {"sourceLanguage", "Turkish"}}));
         HistoryPlayback playback;
         SubtitleTimeline timeline;
         const QString cue = "O gazetedir.";
@@ -481,7 +481,7 @@ private slots:
         StudyServices study(directory.path(), [](const QString &) { return QByteArray(); });
         QVERIFY(study.settings()->configure(server.origin(), "fixture", "https://example.org/%s", false));
         QVERIFY(
-            study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}}));
+            study.settings()->configureLearning({{"lookupHistoryEnabled", true}, {"noKeyRequired", true}, {"sourceLanguage", "Turkish"}}));
         HistoryPlayback playback;
         SubtitleTimeline timeline;
         const QString cue = "Kafanı kaldır.";
@@ -574,7 +574,7 @@ private slots:
         StudyServices study(directory.path(), [](const QString &) { return QByteArray(); });
         QVERIFY(study.settings()->configure(server.origin(), "fixture", "https://example.org/%s", false));
         QVERIFY(
-            study.settings()->configureLearning({{"noKeyRequired", true}, {"lookupHistoryEnabled", true}}));
+            study.settings()->configureLearning({{"noKeyRequired", true}, {"sourceLanguage", "Turkish"}, {"lookupHistoryEnabled", true}}));
         HistoryPlayback playback;
         SubtitleTimeline timeline;
         timeline.replacePrimary({{0, 4000, cue, {}}});

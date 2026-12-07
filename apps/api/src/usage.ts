@@ -2,6 +2,12 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./environment";
 import type { Entitlement, Operation } from "./contracts";
 import { ServiceError } from "./contracts";
+import { trialLimits } from "./trial";
+
+const trialPeriod = -1;
+type UsageCounts = { word: number; explanation: number };
+
+type Capacity = "available" | "alert" | "daily_capacity" | "trial_paused";
 import { retrieveEntitlement, checkout, stripeClient } from "./billing";
 
 interface UsageRow extends Record<string, string | number> {
@@ -33,38 +39,66 @@ export class AccountUsage extends DurableObject<Env> {
       return checkout(this.env, accountId);
     });
   }
-  async globalBudget() {
+  async reserveGlobalBudget(trial: boolean): Promise<Capacity> {
     return this.ctx.storage.transaction(async () => {
       const day = Math.floor(Date.now() / 86400000);
       const previous = await this.ctx.storage.get<{
         day: number;
         count: number;
+        trials?: number;
+        alerted?: boolean;
       }>("global-budget");
-      const count = previous?.day === day ? previous.count : 0;
+      const current = previous?.day === day ? previous : null;
+      const count = current?.count ?? 0;
+      const trials = current?.trials ?? 0;
       const limit = Number(this.env.GLOBAL_DAILY_REQUEST_LIMIT);
+      const trialLimit = Number(this.env.GLOBAL_DAILY_TRIAL_LIMIT);
+      const threshold = Number(this.env.DAILY_USAGE_ALERT_THRESHOLD);
       if (!Number.isSafeInteger(limit) || limit < 1 || count >= limit)
-        return false;
-      await this.ctx.storage.put("global-budget", { day, count: count + 1 });
-      return true;
+        return "daily_capacity";
+      if (trial && (!Number.isSafeInteger(trialLimit) || trialLimit < 1 || trials >= trialLimit))
+        return "trial_paused";
+      const alert = threshold > 0 && count + 1 >= threshold && !current?.alerted;
+      await this.ctx.storage.put("global-budget", {
+        day, count: count + 1, trials: trials + Number(trial), alerted: alert || !!current?.alerted,
+      });
+      return alert ? "alert" : "available";
     });
   }
   async updateEntitlement(entitlement: Entitlement) {
     if (await this.ctx.storage.get("closed")) return;
     await this.ctx.storage.put("entitlement", entitlement);
   }
-  async summary() {
+  async summary(trialAllowed = false) {
     const entitlement = await this.ctx.storage.get<Entitlement>("entitlement");
+    const subscribed = !!entitlement?.enabled && entitlement.periodEnd > Date.now() / 1000;
+    const limits = trialAllowed ? trialLimits(this.env) : null;
+    const trialCounts = limits ? await this.trialCounts() : null;
+    const trial = limits && trialCounts ? {
+      words: { used: trialCounts.word, limit: limits.word },
+      explanations: { used: trialCounts.explanation, limit: limits.explanation },
+    } : null;
     const counts = this.counts(entitlement?.periodStart ?? 0);
     return {
-      subscribed:
-        !!entitlement?.enabled && entitlement.periodEnd > Date.now() / 1000,
-      periodEnd: entitlement?.periodEnd ?? null,
+      subscribed,
+      plan: subscribed ? "subscription" : trial ? "trial" : "none",
+      trial,
+      periodEnd: entitlement?.periodEnd || null,
       cancelAtPeriodEnd: entitlement?.cancelAtPeriodEnd ?? false,
-      words: { used: counts.word, limit: entitlement?.wordLimit ?? 0 },
-      explanations: {
+      words: !subscribed && trial ? trial.words : { used: counts.word, limit: entitlement?.wordLimit ?? 0 },
+      explanations: !subscribed && trial ? trial.explanations : {
         used: counts.explanation,
         limit: entitlement?.explanationLimit ?? 0,
       },
+    };
+  }
+
+  private async trialCounts() {
+    const past = await this.ctx.storage.get<UsageCounts>("trial-counts");
+    const current = this.counts(trialPeriod);
+    return {
+      word: current.word + (past?.word ?? 0),
+      explanation: current.explanation + (past?.explanation ?? 0),
     };
   }
   private counts(periodStart: number) {
@@ -79,12 +113,18 @@ export class AccountUsage extends DurableObject<Env> {
       result[row.bucket] = row.count;
     return result;
   }
-  async reserve(requestId: string, operation: Operation) {
+  async reserve(requestId: string, operation: Operation, trialAllowed = false) {
     try {
-      await this.ctx.storage.transaction(async () => {
+      const trial = await this.ctx.storage.transaction(async () => {
+        if (await this.ctx.storage.get("closed"))
+          throw new ServiceError(403, "account_deleted", "Your account is being deleted.");
         const entitlement =
           await this.ctx.storage.get<Entitlement>("entitlement");
-        if (!entitlement?.enabled || entitlement.periodEnd <= Date.now() / 1000)
+        const subscription = entitlement?.enabled && entitlement.periodEnd > Date.now() / 1000
+          ? entitlement
+          : null;
+        const trialAllowance = trialAllowed && !subscription ? trialLimits(this.env) : null;
+        if (!subscription && !trialAllowance)
           throw new ServiceError(
             403,
             "subscription_required",
@@ -116,31 +156,28 @@ export class AccountUsage extends DurableObject<Env> {
             "Wait for an active answer to finish.",
           );
         const bucket = operation === "word" ? "word" : "explanation";
-        const limit =
-          bucket === "word"
-            ? entitlement.wordLimit
-            : entitlement.explanationLimit;
-        if (
-          !Number.isSafeInteger(limit) ||
-          limit < 1 ||
-          this.counts(entitlement.periodStart)[bucket] >= limit
-        )
+        const period = subscription?.periodStart ?? trialPeriod;
+        const limit = trialAllowance?.[bucket] ??
+          (bucket === "word" ? subscription?.wordLimit : subscription?.explanationLimit) ?? 0;
+        const counts = subscription ? this.counts(period) : await this.trialCounts();
+        if (!Number.isSafeInteger(limit) || limit < 1 || counts[bucket] >= limit)
           throw new ServiceError(
             429,
-            "allowance_exhausted",
-            "Your monthly allowance has been used.",
+            subscription ? "allowance_exhausted" : "trial_exhausted",
+            subscription ? "Your monthly allowance has been used." : "Your free trial allowance has been used.",
           );
         this.ctx.storage.sql.exec(
           "INSERT INTO reservations VALUES (?, ?, ?, ?, ?, NULL, NULL)",
           requestId,
           bucket,
-          entitlement.periodStart,
+          period,
           "reserved",
           Date.now() + 180000,
         );
         await this.ctx.storage.setAlarm(Date.now() + 240000);
+        return !subscription;
       });
-      return { ok: true as const };
+      return { ok: true as const, trial };
     } catch (error) {
       if (error instanceof ServiceError)
         return {
@@ -172,10 +209,21 @@ export class AccountUsage extends DurableObject<Env> {
       "UPDATE reservations SET state = 'charged' WHERE state = 'reserved' AND expires_at <= ?",
       Date.now(),
     );
-    this.ctx.storage.sql.exec(
-      "DELETE FROM reservations WHERE expires_at < ?",
-      Date.now() - 100 * 86400000,
-    );
+    const cutoff = Date.now() - 100 * 86400000;
+    await this.ctx.storage.transaction(async () => {
+      const past = (await this.ctx.storage.get<UsageCounts>("trial-counts")) ??
+        { word: 0, explanation: 0 };
+      for (const row of this.ctx.storage.sql.exec<{
+        bucket: keyof UsageCounts;
+        count: number;
+      }>(
+        "SELECT bucket, COUNT(*) AS count FROM reservations WHERE period_start = ? AND state = 'charged' AND expires_at < ? GROUP BY bucket",
+        trialPeriod,
+        cutoff,
+      )) past[row.bucket] += row.count;
+      if (past.word || past.explanation) await this.ctx.storage.put("trial-counts", past);
+      this.ctx.storage.sql.exec("DELETE FROM reservations WHERE expires_at < ?", cutoff);
+    });
     const pending = this.ctx.storage.sql
       .exec<{ count: number }>(
         "SELECT COUNT(*) AS count FROM reservations WHERE state = 'reserved'",
@@ -223,7 +271,7 @@ export class AccountUsage extends DurableObject<Env> {
   }
   async erase() {
     this.ctx.storage.sql.exec("DELETE FROM reservations");
-    await this.ctx.storage.delete(["entitlement", "checkout"]);
+    await this.ctx.storage.delete(["entitlement", "checkout", "trial-counts"]);
     await this.ctx.storage.deleteAlarm();
   }
 }

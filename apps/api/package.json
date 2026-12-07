@@ -6,7 +6,9 @@
     "dev": "wrangler dev",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "deploy:staging": "wrangler deploy --env staging"
+    "deploy:staging": "wrangler deploy --env staging",
+    "build:production": "wrangler deploy --env production --dry-run",
+    "deploy:production": "wrangler deploy --env production"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "^1.7.14",
