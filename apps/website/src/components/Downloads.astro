@@ -4,11 +4,7 @@ import { releases, releasesUrl } from "../data/releases"
 ---
 
 <section id="downloads" class="site-container section downloads">
-  <h2 class="section-title">
-    Make your next watch
-    <br />
-    mean a little more.
-  </h2>
+  <h2 class="section-title">Download Neden</h2>
   <p class="body-copy intro">
     Free and open source. Bring your videos, subtitles, and curiosity.
   </p>
@@ -40,6 +36,13 @@ import { releases, releasesUrl } from "../data/releases"
       </div>
     ))}
   </div>
+  <p class="signing-callout">
+    Preview builds are not yet Apple-notarized or Windows-signed, so your OS
+    will ask you to confirm on first launch (see the 2-step guide under{" "}
+    <a class="text-link" href="/installation/">Installation details</a>). Neden
+    is 100% open source—every binary is built in public GitHub Actions with
+    published checksums.
+  </p>
   <p class="release-links">
     <a
       class="text-link"
@@ -100,11 +103,22 @@ import { releases, releasesUrl } from "../data/releases"
     font-size: 14px;
     color: var(--muted-foreground);
   }
+  .signing-callout {
+    max-width: 740px;
+    margin: 40px auto 0;
+    padding: 16px 20px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 1.65;
+    color: var(--muted-foreground);
+    text-align: left;
+  }
   .release-links {
     display: flex;
     justify-content: center;
     gap: 16px;
-    margin-top: 48px;
+    margin-top: 36px;
     font-size: 14px;
   }
   @media (max-width: 760px) {
@@ -120,6 +134,9 @@ import { releases, releasesUrl } from "../data/releases"
     }
     .intro {
       margin-bottom: 24px;
+    }
+    .signing-callout {
+      margin-top: 24px;
     }
   }
 </style>

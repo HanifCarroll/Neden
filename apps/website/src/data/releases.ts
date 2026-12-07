@@ -14,7 +14,7 @@ export const releases: PlatformRelease[] = [
     id: "macos",
     requirement: "macOS 13+ · Apple silicon",
     download: `${downloadBase}/Neden-macos-arm64-preview.dmg`,
-    status: "Preview · not notarized",
+    status: "Primary platform · preview (not notarized)",
   },
   {
     name: "Windows",

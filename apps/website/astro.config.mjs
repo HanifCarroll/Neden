@@ -7,5 +7,10 @@ export default defineConfig({
   site: 'https://neden.hanifcarroll.com',
   devToolbar: { enabled: false },
   vite: { plugins: [tailwindcss(), dependencyNotices()] },
-  integrations: [react(), sitemap()],
+  integrations: [
+    react(),
+    sitemap({
+      filter: (page) => !page.endsWith('/account/'),
+    }),
+  ],
 });

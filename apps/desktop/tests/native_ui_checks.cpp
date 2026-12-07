@@ -102,7 +102,7 @@ public:
                         if (entry.isEmpty())
                             entry = {{"meaning", details.value("meaning")},
                                      {"partOfSpeech", details.value("partOfSpeech")},
-                                     {"parts", QJsonArray{}}};
+                                     {"parts", details.value("parts").toArray()}};
                         entry.insert("word", word);
                         entries.append(entry);
                     }
