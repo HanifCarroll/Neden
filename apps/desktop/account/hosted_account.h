@@ -11,10 +11,10 @@
 #include <functional>
 
 #ifndef NEDEN_CLOUD_API_ORIGIN
-#define NEDEN_CLOUD_API_ORIGIN "https://neden-api-staging.hanifcarroll.com"
+#define NEDEN_CLOUD_API_ORIGIN "https://neden-api.hanifcarroll.com"
 #endif
 #ifndef NEDEN_CLOUD_WEBSITE_ORIGIN
-#define NEDEN_CLOUD_WEBSITE_ORIGIN "https://neden-staging.hanifcarroll.com"
+#define NEDEN_CLOUD_WEBSITE_ORIGIN "https://neden.hanifcarroll.com"
 #endif
 
 // Owns browser authorization, token renewal and authenticated hosted requests.

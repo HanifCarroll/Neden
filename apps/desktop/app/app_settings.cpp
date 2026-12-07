@@ -217,11 +217,22 @@ bool AppSettings::hasAiCredential() const {
     return present;
 }
 
-void AppSettings::removeNedenKey() {
-    if (credentialPending || !hasNedenKey() || !ownCredentialRemover) return;
+bool AppSettings::usesAlternateNedenKey(const QString &endpoint) const {
+    return store.snapshot().value("alternateAiKeys").toObject().value(endpoint).toBool();
+}
+
+bool AppSettings::hasNedenKey(const QString &endpoint) const {
+    const auto address = QUrl(endpoint.trimmed()).toString(QUrl::StripTrailingSlash);
+    return AiClient::allowedEndpoint(QUrl(address)) && ownCredentialExists &&
+        ownCredentialExists(address, usesAlternateNedenKey(address));
+}
+
+void AppSettings::removeNedenKey(const QString &endpoint) {
+    const auto address = QUrl(endpoint.trimmed()).toString(QUrl::StripTrailingSlash);
+    if (credentialPending || !hasNedenKey(address) || !ownCredentialRemover) return;
     credentialPending = true;
     setMessage("Removing the saved key…");
-    ownCredentialRemover(connectionValues.endpoint, [guard = QPointer<AppSettings>(this)](QString message) {
+    ownCredentialRemover(address, usesAlternateNedenKey(address), [guard = QPointer<AppSettings>(this)](QString message) {
         if (!guard) return;
         guard->credentialPending = false;
         emit guard->changed();
@@ -232,6 +243,10 @@ void AppSettings::removeNedenKey() {
 void AppSettings::testAiConnection(const QString &endpoint, const QString &model,
                                    const QString &key, bool noKeyRequired) {
     if (credentialPending) return;
+    if (!store.readable()) {
+        setMessage(store.error());
+        return;
+    }
     if (!noKeyRequired && !ownCredentialWriter && !writer) {
         setMessage("Secure credential storage is unavailable.");
         return;
@@ -242,7 +257,7 @@ void AppSettings::testAiConnection(const QString &endpoint, const QString &model
         setMessage("Enter a valid API address and model under Advanced AI options.");
         return;
     }
-    auto candidate = std::make_shared<QByteArray>(key.trimmed().toUtf8());
+    auto candidate = std::make_shared<QByteArray>(noKeyRequired ? QByteArray() : key.trimmed().toUtf8());
     if (!noKeyRequired && candidate->isEmpty()) {
         setMessage("Paste your provider’s API key to test it.");
         return;
@@ -279,30 +294,34 @@ void AppSettings::testAiConnection(const QString &endpoint, const QString &model
                 else setMessage(networkFailureMessage(status, failure, "Connection test"));
                 return;
             }
-            auto connection = connectionValues;
-            connection.endpoint = request.endpoint;
-            connection.model = request.model;
-            auto learning = learningValues;
-            learning.noKeyRequired = request.noKeyRequired;
-            const auto previous = connectionFields(connectionValues, learningValues);
-            const auto next = connectionFields(connection, learning);
-            const bool changedProfile = next != previous;
-            if (changedProfile && !store.update(next)) {
-                candidate->fill(0);
-                credentialPending = false;
-                setMessage(store.error());
-                return;
-            }
-            const auto finish = [guard = QPointer<AppSettings>(this), connection, learning, previous, changedProfile]
+            const bool staged = !request.noKeyRequired && bool(ownCredentialWriter);
+            const bool alternate = !usesAlternateNedenKey(request.endpoint);
+            const auto finish = [guard = QPointer<AppSettings>(this), request, staged, alternate]
                 (bool connected, const QString &message) {
                 if (!guard) return;
                 guard->credentialPending = false;
                 if (!connected) {
-                    if (changedProfile && !guard->store.update(previous)) {
-                        guard->setMessage("Could not restore the previous connection settings. Your previous key is unchanged.");
-                        return;
-                    }
                     guard->setMessage(message);
+                    return;
+                }
+                auto connection = guard->connectionValues;
+                connection.endpoint = request.endpoint;
+                connection.model = request.model;
+                auto learning = guard->learningValues;
+                learning.noKeyRequired = request.noKeyRequired;
+                auto fields = connectionFields(connection, learning);
+                if (staged) {
+                    // Publish the connection and its key slot together. A restart before
+                    // this save still reads the old slot, even for the same endpoint.
+                    auto keySlots = guard->store.snapshot().value("alternateAiKeys").toObject();
+                    if (alternate)
+                        keySlots.insert(request.endpoint, true);
+                    else
+                        keySlots.remove(request.endpoint);
+                    fields.insert("alternateAiKeys", keySlots);
+                }
+                if (!guard->store.update(fields)) {
+                    guard->setMessage(guard->store.error());
                     return;
                 }
                 guard->connectionValues = connection;
@@ -311,14 +330,15 @@ void AppSettings::testAiConnection(const QString &endpoint, const QString &model
                 emit guard->aiConnectionVerified();
                 guard->setMessage("Connected. Your AI settings are saved.");
             };
-            if (request.noKeyRequired) {
+            const auto saved = [finish](QString message) {
+                finish(message.startsWith("Key saved securely"), message);
+            };
+            if (request.noKeyRequired)
                 finish(true, {});
-            } else {
-                auto &save = ownCredentialWriter ? ownCredentialWriter : writer;
-                save(request.endpoint, std::move(*candidate), [finish](QString message) {
-                    finish(message.startsWith("Key saved securely"), message);
-                });
-            }
+            else if (staged)
+                ownCredentialWriter(request.endpoint, alternate, std::move(*candidate), saved);
+            else
+                writer(request.endpoint, std::move(*candidate), saved);
         });
         connect(reply, &QNetworkReply::readyRead, this, [reply] {
             if (reply->bytesAvailable() > 16384) reply->abort();

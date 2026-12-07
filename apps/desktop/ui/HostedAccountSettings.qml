@@ -25,6 +25,13 @@ ColumnLayout {
             onClicked: pane.account.signIn()
         }
         ActionButton {
+            objectName: "activateCloudConnection"
+            text: "Use Neden Cloud"
+            primary: true
+            visible: pane.account.connected && !pane.account.enabled
+            onClicked: pane.account.enabled = true
+        }
+        ActionButton {
             objectName: "cloudUpgradeButton"
             text: pane.account.allowance.plan === "trial" &&
                 (pane.account.allowance.words.used >= pane.account.allowance.words.limit ||

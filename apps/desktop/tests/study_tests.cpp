@@ -954,6 +954,42 @@ private slots:
         QCOMPARE(settings.model(), QString("fixture"));
         QVERIFY(!QJsonDocument(store.snapshot()).toJson().contains("synthetic-test-key"));
 
+        AppSettings::CredentialCompletion stagedSave;
+        QString removedEndpoint;
+        const QString inactiveEndpoint = "https://api.openai.com/v1";
+        settings.setNedenCredentialAccess(
+            [&](const QString &endpoint, bool alternate, QByteArray key, AppSettings::CredentialCompletion done) {
+                QCOMPARE(endpoint, candidate);
+                QVERIFY(alternate);
+                QCOMPARE(key, QByteArray("synthetic-replacement-key"));
+                stagedSave = std::move(done);
+            },
+            [&](const QString &endpoint, bool alternate) {
+                return !alternate && endpoint == inactiveEndpoint;
+            },
+            [&](const QString &endpoint, bool alternate, AppSettings::CredentialCompletion completed) {
+                removedEndpoint = endpoint;
+                QVERIFY(!alternate);
+                completed("Removed the saved Neden key.");
+            });
+        QVERIFY(settings.hasNedenKey(inactiveEndpoint + "/"));
+        settings.removeNedenKey(inactiveEndpoint + "/");
+        QCOMPARE(removedEndpoint, inactiveEndpoint);
+        QCOMPARE(settings.endpoint(), candidate);
+
+        settings.testAiConnection(candidate, "new-model", "synthetic-replacement-key", false);
+        QTRY_VERIFY(bool(stagedSave));
+        ProfileStore interruptedStore(directory.path());
+        AppSettings interruptedSettings(interruptedStore);
+        QCOMPARE(interruptedSettings.endpoint(), candidate);
+        QCOMPARE(interruptedSettings.model(), QString("fixture"));
+        QVERIFY(!interruptedSettings.usesAlternateNedenKey(candidate));
+        stagedSave("Key saved securely in the system credential store.");
+        ProfileStore committedStore(directory.path());
+        AppSettings committedSettings(committedStore);
+        QCOMPARE(committedSettings.model(), QString("new-model"));
+        QVERIFY(committedSettings.usesAlternateNedenKey(candidate));
+
         QTemporaryDir unreadable;
         QFile invalid(unreadable.filePath("study.json"));
         QVERIFY(invalid.open(QIODevice::WriteOnly));

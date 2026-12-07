@@ -84,10 +84,11 @@ ColumnLayout {
             onActivated: {
                 const provider = pane.providers[currentIndex];
                 newAiKey.clear();
-                if (!provider.endpoint) return;
                 endpointField.text = provider.endpoint;
                 modelField.text = provider.model;
-                noKeyRequired.checked = currentIndex === 3;
+                noKeyRequired.checked = provider.name === "Ollama";
+                if (!provider.endpoint)
+                    advancedAiSettings.expanded = true;
             }
         }
         Label {
@@ -131,6 +132,7 @@ ColumnLayout {
             }
         }
         Label {
+            objectName: "savedAiConnectionStatus"
             text: pane.settings.hasAiCredential && endpointField.text === pane.settings.endpoint
                 && modelField.text === pane.settings.model && noKeyRequired.checked === pane.settings.noKeyRequired
                 ? "AI connection saved" : ""
@@ -140,10 +142,10 @@ ColumnLayout {
             color: Theme.muted
         }
         ActionButton {
+            objectName: "removeSavedNedenKey"
             text: "Remove saved Neden key"
-            visible: pane.savedEndpointSelected && pane.settings.hasNedenKey
-            enabled: !pane.settings.testingConnection
-            onClicked: pane.settings.removeNedenKey()
+            visible: !pane.settings.testingConnection && pane.settings.hasNedenKey(endpointField.text)
+            onClicked: pane.settings.removeNedenKey(endpointField.text)
         }
         ActionButton {
             text: "Use saved connection"
@@ -151,6 +153,7 @@ ColumnLayout {
             onClicked: pane.account.enabled = false
         }
         SettingsDisclosure {
+            id: advancedAiSettings
             objectName: "advancedAiSettings"
             title: "Advanced AI options"
             Layout.fillWidth: true

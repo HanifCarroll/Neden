@@ -352,10 +352,13 @@ void NativeUiChecks::captureAtlas() {
         auto *account = study->account();
         account->accessToken = "synthetic-setup-preview";
         account->expiresAt = QDateTime::currentSecsSinceEpoch() + 300;
+        const auto previousMessage = account->message();
+        account->setMessage("Connected to Neden Cloud.");
         const auto restore = qScopeGuard([&] {
             account->accessToken.clear();
             account->expiresAt = 0;
             account->accountSummary.clear();
+            account->setMessage(previousMessage);
             emit account->changed();
         });
         account->accountSummary = {
@@ -365,6 +368,12 @@ void NativeUiChecks::captureAtlas() {
         };
         emit account->changed();
         QTRY_COMPARE(item("cloudUpgradeButton")->property("text").toString(), QString("Account & billing"));
+        QVERIFY(!account->enabled());
+        auto *activateCloud = item("activateCloudConnection");
+        QTRY_VERIFY(activateCloud && activateCloud->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(activateCloud, "clicked"));
+        QVERIFY(account->enabled());
+        account->setEnabled(false);
         if (snap("settings-cloud-trial"))
             return;
         account->accountSummary.insert("words", QVariantMap{{"used", 200}, {"limit", 200}});
@@ -387,6 +396,30 @@ void NativeUiChecks::captureAtlas() {
             return;
         QVERIFY(item("aiEndpointField")->setProperty("text", study->settings()->endpoint()));
         QVERIFY(item("aiModelField")->setProperty("text", study->settings()->model()));
+    }
+    if (remaining.contains("settings-ai-key-saved")) {
+        auto *settings = study->settings();
+        auto *providerChoice = item("guidedAiProviderChoice");
+        QVERIFY(providerChoice->setProperty("currentIndex", 4));
+        QVERIFY(QMetaObject::invokeMethod(providerChoice, "activated", Q_ARG(int, 4)));
+        QTRY_VERIFY(item("aiEndpointField")->property("text").toString().isEmpty());
+        QVERIFY(item("aiModelField")->property("text").toString().isEmpty());
+        QVERIFY(!item("testAiConnection")->isEnabled());
+        QVERIFY(item("aiEndpointField")->setProperty("text", settings->endpoint()));
+        QVERIFY(item("aiModelField")->setProperty("text", settings->model()));
+        QVERIFY(item("advancedAiSettings")->setProperty("expanded", false));
+        settings->setNedenCredentialAccess({}, [localEndpoint](const QString &endpoint, bool) {
+            return endpoint == localEndpoint;
+        }, {});
+        const auto restore = qScopeGuard([settings] {
+            settings->setNedenCredentialAccess({}, {}, {});
+            emit settings->messageChanged();
+        });
+        emit settings->messageChanged();
+        QTRY_VERIFY(item("savedAiConnectionStatus")->isVisible());
+        QTRY_VERIFY(item("removeSavedNedenKey")->isVisible());
+        if (snap("settings-ai-key-saved"))
+            return;
     }
     auto *logging = item("lookupHistoryEnabledCheck");
     QVERIFY(logging && logging->isVisible());
