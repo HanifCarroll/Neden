@@ -13,15 +13,18 @@ Build the opt-in `NedenNativeChecks` target and run `captureWebsiteScreenshots` 
 ## Public website captures
 
 The public website uses actual Neden captures of *Leyla ile Mecnun*, Episode 39,
-at **00:52:58.360**, at the user's request. The matching original subtitle lines
-are “Nail, vereyim mi asayı sana ha?” and “Nail, shall I give you the staff?”.
-The video and complete subtitle tracks are not checked into the repository or
-included in downloads. Show imagery retains its original ownership; it is not
-covered by Neden's MIT license.
+at **00:52:58.360** (`player.webp`, “Nail, vereyim mi asayı sana ha?” / “Nail,
+shall I give you the staff?”) and **00:53:04.200** (`word.webp` and
+`explanation.webp`, “Elimiz boş gitmeyelim, madem parti var.” / “We shouldn't go
+empty-handed if there's a party.”, showcasing stem-and-suffix gloss rows), at
+the user's request. The video and complete subtitle tracks are not checked into
+the repository or included in downloads. Show imagery retains its original
+ownership; it is not covered by Neden's MIT license.
 
-The three views were captured on the Pro's isolated native display at 1440×900.
-The UI is real; study responses use a deterministic local fixture so no API keys
-or network responses enter the screenshot workflow. Use
+The views were captured on the Pro's isolated native display at 1440×900 (2×
+Retina downscaled to 1440×900 WebP). The UI is real; study responses use a
+deterministic local fixture so no API keys or network responses enter the
+screenshot workflow. Use
 `NEDEN_CAPTURE_FIXTURE=docs/website/sample-media/episode-039-fixture.json` with
 matching, separately supplied video and subtitle paths. The capture validates the
 active primary and secondary cue before taking any image. The fixture's timestamp

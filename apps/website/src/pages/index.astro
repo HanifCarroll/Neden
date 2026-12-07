@@ -9,8 +9,10 @@ import {
   Download,
   Captions,
   Search,
+  Layers,
   Repeat2,
-  SlidersHorizontal,
+  Film,
+  ShieldCheck,
 } from "lucide-react"
 const steps = [
   {
@@ -18,8 +20,8 @@ const steps = [
     text: "Bring a video and subtitles in the language you’re learning. Add a translation track if you like.",
   },
   {
-    title: "Follow your curiosity",
-    text: "Click a word for its meaning in context. Explain a line to see how the words fit together.",
+    title: "Look up words & suffixes",
+    text: "Click any word for its contextual meaning and suffix breakdown, or explain a full line with your chosen AI provider.",
   },
   {
     title: "Make it stick",
@@ -29,32 +31,39 @@ const steps = [
 const features = [
   { icon: Captions, text: "Two subtitle tracks" },
   { icon: Search, text: "Searchable transcript" },
+  { icon: Layers, text: "Word & suffix breakdowns" },
   { icon: Repeat2, text: "One-click line replay" },
-  { icon: SlidersHorizontal, text: "Your choice of AI provider" },
+  { icon: Film, text: "Powered by mpv (MKV, MP4, SRT, ASS)" },
+  { icon: ShieldCheck, text: "100% local & telemetry-free" },
 ]
 ---
 
 <SiteLayout>
   <section class="site-container hero">
     <h1>
-      Stay in the story.
+      The desktop video player
       <br />
-      <span>Understand every word.</span>
+      <span>for language learning</span>
     </h1>
     <p class="body-copy hero-copy">
-      Turn your own videos into language practice. Follow two subtitle tracks,
-      look up a word, and get an explanation without leaving the scene.
+      Play your own videos with dual subtitles and a searchable transcript.
+      Click any word for its meaning and suffix breakdown, or explain a full
+      line with AI without leaving the scene.
     </p>
     <div class="hero-actions">
       <LinkButton href="#downloads">
         <Download aria-hidden="true" />
-        Get Neden
+        Download free
       </LinkButton>
       <LinkButton href="#how-it-works" variant="ghost">
         See how it works
         <ArrowDown aria-hidden="true" />
       </LinkButton>
     </div>
+    <p class="hero-reassurance">
+      Free &amp; open source · macOS (Apple Silicon), Windows, Linux · Zero
+      telemetry · Bring your own videos
+    </p>
     <figure class="hero-figure">
       <a
         href="/images/player.webp"
@@ -72,18 +81,16 @@ const features = [
         />
       </a>
       <figcaption>
-        Your videos. Your subtitles. A little more understanding.
+        Your videos, dual subtitles, and a searchable transcript in one desktop
+        window.
       </figcaption>
     </figure>
   </section>
   <section id="how-it-works" class="site-container section workflow">
     <div class="section-intro">
-      <h2 class="section-title">
-        A new way to watch.
-        <br />A natural way to learn.
-      </h2>
+      <h2 class="section-title">How Neden works</h2>
       <p class="body-copy">
-        Keep the scene in view. Find the meaning you need. Then press play.
+        Keep the scene in view, get the meaning you need, and press play.
       </p>
     </div>
     <div class="workflow-content">
@@ -103,7 +110,7 @@ const features = [
           href="/images/word.webp"
           target="_blank"
           rel="noopener"
-          aria-label="View full-size word screenshot (opens in a new tab)"
+          aria-label="View full-size word lookup screenshot (opens in a new tab)"
         >
           <img
             class="product-image"
@@ -111,11 +118,11 @@ const features = [
             width="1440"
             height="900"
             loading="lazy"
-            alt="A contextual word definition shown over the scene in Neden."
+            alt="A contextual word definition with stem and suffix breakdown shown over the scene in Neden."
           />
         </a>
         <figcaption>
-          A word’s meaning, right where you need it.{" "}
+          A word’s meaning and suffix breakdown, right where you need it.{" "}
           <span class="enlarge-hint">Select image to enlarge.</span>
         </figcaption>
       </figure>
@@ -129,8 +136,8 @@ const features = [
       ))}
     </div>
   </section>
-  <section class="explanation-section">
-    <div class="site-container explanation-content">
+  <section class="site-container section explanation-section">
+    <div class="explanation-content">
       <figure>
         <a
           href="/images/explanation.webp"
@@ -144,19 +151,18 @@ const features = [
             width="1440"
             height="900"
             loading="lazy"
-            alt="Neden’s explanation sidebar translates a subtitle line and breaks down its words, with a follow-up input below."
+            alt="Neden’s explanation sidebar translates a subtitle line, breaks down each word with stem and suffix glosses, and includes line replay and a follow-up input."
           />
         </a>
       </figure>
       <div>
         <h2 class="section-title">
-          There’s more
-          <br />
-          behind the line.
+          Break down full sentences and suffixes with AI
         </h2>
         <p class="body-copy">
-          Get a natural translation and a word-by-word breakdown. See how a
-          phrase works, ask what you’re missing, and hear it again in the scene.
+          Get a natural translation and a word-by-word breakdown with stem and
+          suffix glosses. Ask follow-up questions about nuance or grammar, and
+          replay the line in the scene with one click.
         </p>
         <a class="text-link" href="#downloads">
           Start watching with Neden <span aria-hidden="true">→</span>
@@ -166,11 +172,7 @@ const features = [
   </section>
   <Downloads />
   <section class="site-container section faq-section">
-    <h2 class="section-title">
-      A few things
-      <br />
-      to know.
-    </h2>
+    <h2 class="section-title">Frequently asked questions</h2>
     <div>
       <Faq client:load />
       <noscript>
@@ -206,7 +208,7 @@ const features = [
     color: #0879f9;
   }
   .hero-copy {
-    max-width: 640px;
+    max-width: 660px;
     margin: 24px auto 0;
   }
   .hero-actions {
@@ -215,12 +217,19 @@ const features = [
     gap: 12px;
     margin-top: 28px;
   }
+  .hero-reassurance {
+    max-width: 720px;
+    margin: 18px auto 0;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--muted-foreground);
+  }
   figure {
     margin: 0;
     min-width: 0;
   }
   .hero-figure {
-    margin-top: 56px;
+    margin-top: 48px;
   }
   .enlarge-hint {
     display: block;
@@ -241,7 +250,7 @@ const features = [
     margin-bottom: 56px;
   }
   .section-intro p {
-    max-width: 360px;
+    max-width: 380px;
     justify-self: end;
   }
   .workflow-content {
@@ -284,10 +293,9 @@ const features = [
     font-size: 16px;
   }
   .feature-rail {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 24px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 24px 32px;
     padding-top: 56px;
     margin-top: 56px;
     border-top: 1px solid var(--border);
@@ -299,9 +307,12 @@ const features = [
     font-size: 14px;
     color: var(--muted-foreground);
   }
+  .feature-rail svg {
+    flex-shrink: 0;
+  }
   .explanation-section {
-    background: #f4f6f8;
-    padding-block: 88px;
+    background: var(--background);
+    border-top: 1px solid var(--border);
   }
   .explanation-content {
     display: grid;
@@ -345,6 +356,9 @@ const features = [
       flex-direction: column;
       gap: 12px;
     }
+    .feature-rail {
+      grid-template-columns: repeat(2, 1fr);
+    }
     .explanation-content {
       grid-template-columns: 1fr;
       gap: 40px;
@@ -361,7 +375,7 @@ const features = [
       padding-top: 48px;
     }
     h1 {
-      font-size: 42px;
+      font-size: 38px;
     }
     .hero-copy {
       margin-top: 24px;
@@ -371,11 +385,11 @@ const features = [
       flex-wrap: wrap;
     }
     .hero-figure {
-      margin-top: 40px;
+      margin-top: 36px;
     }
     .section-intro {
       grid-template-columns: 1fr;
-      gap: 24px;
+      gap: 20px;
       margin-bottom: 40px;
     }
     .section-intro p {
@@ -390,20 +404,14 @@ const features = [
       gap: 20px;
     }
     .feature-rail {
-      display: grid;
       grid-template-columns: 1fr 1fr;
+      gap: 20px 16px;
       padding-top: 32px;
       margin-top: 40px;
     }
     .feature-rail div {
       align-items: start;
       font-size: 13px;
-    }
-    .feature-rail svg {
-      flex-shrink: 0;
-    }
-    .explanation-section {
-      padding-block: 64px;
     }
     .faq-section {
       grid-template-columns: 1fr;

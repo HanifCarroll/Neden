@@ -1,16 +1,22 @@
 {
-  "seconds": 3178.36,
-  "cue": "Nail, vereyim mi asayı sana ha?",
-  "translation": "Nail, shall I give you the staff?",
-  "word": "vereyim",
+  "seconds": 3184.2,
+  "cue": "Elimiz boş gitmeyelim, madem parti var.",
+  "translation": "We shouldn't go empty-handed \nif there's a party.",
+  "word": "gitmeyelim",
   "wordCard": {
-    "lemma": "vermek",
+    "lemma": "gitmek",
     "partOfSpeech": "verb",
-    "meaning": "let me give",
-    "explanation": "",
-    "formNote": "ver- (give) + -eyim (let me). With mi: shall I give?",
+    "meaning": "let’s not go",
+    "explanation": "Optative negative of gitmek; suggests not going.",
+    "formNote": "git- (go) + -me (not) + -y- (link) + -elim (let’s).",
+    "parts": [
+      ["git", "go", "stem"],
+      ["me", "not", "suffix"],
+      ["y", "link", "link"],
+      ["elim", "let’s", "suffix"]
+    ],
     "otherSenses": [],
     "otherUses": []
   },
-  "explanation": "### Translation\nNail, shall I give you the staff?\n\n### Breakdown\n- **vereyim mi** — shall I give? **ver-** means ‘give’; **-eyim** proposes an action by the speaker. **mi** turns it into a question.\n- **asayı** — the staff. **asa** takes **-yı** to mark the specific object.\n- **sana** — to you; the dative form of **sen**.\n- **ha?** — a spoken tag, roughly ‘huh?’"
+  "explanation": "{\"translationHeading\":\"Translation\",\"breakdownHeading\":\"Breakdown\",\"translation\":\"We shouldn’t go empty-handed if there’s a party.\",\"breakdown\":[{\"word\":\"Elimiz\",\"text\":\"our hand\",\"parts\":[[\"El\",\"hand\",\"stem\"],[\"imiz\",\"our\",\"suffix\"]]},{\"word\":\"boş\",\"text\":\"empty\",\"note\":\"Together, ‘elimiz boş’ literally means ‘our hand empty’, i.e. empty-handed.\"},{\"word\":\"gitmeyelim\",\"text\":\"let’s not go\",\"parts\":[[\"git\",\"go\",\"stem\"],[\"me\",\"not\",\"suffix\"],[\"y\",\"link\",\"link\"],[\"elim\",\"let’s\",\"suffix\"]]},{\"word\":\"madem\",\"text\":\"since, seeing as\"},{\"word\":\"parti\",\"text\":\"party\"},{\"word\":\"var\",\"text\":\"there is\"}],\"alignment\":[{\"text\":\"empty-handed\",\"source\":[\"Elimiz\",\"boş\"]},{\"text\":\"shouldn’t go\",\"source\":[\"gitmeyelim\"]},{\"text\":\"a party\",\"source\":[\"parti\",\"var\"]}]}"
 }
