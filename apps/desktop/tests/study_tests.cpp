@@ -953,6 +953,23 @@ private slots:
         QCOMPARE(settings.endpoint(), candidate);
         QCOMPARE(settings.model(), QString("fixture"));
         QVERIFY(!QJsonDocument(store.snapshot()).toJson().contains("synthetic-test-key"));
+
+        QTemporaryDir unreadable;
+        QFile invalid(unreadable.filePath("study.json"));
+        QVERIFY(invalid.open(QIODevice::WriteOnly));
+        invalid.write("unreadable profile");
+        invalid.close();
+        ProfileStore failedStore(unreadable.path());
+        AppSettings failedSettings(failedStore);
+        QVERIFY(!failedStore.readable());
+        failedSettings.setCredentialWriter([&](const QString &, QByteArray, AppSettings::CredentialCompletion done) {
+            ++writes;
+            done("Key saved securely in the system credential store.");
+        });
+        failedSettings.testAiConnection(candidate, "fixture", "synthetic-test-key", false);
+        QTRY_VERIFY(!failedSettings.testingConnection());
+        QCOMPARE(writes, 1);
+        QVERIFY(failedSettings.endpoint() != candidate);
     }
 
     void optedInFallbackWaitsAndUsesOnlyOneAlternateAttempt() {

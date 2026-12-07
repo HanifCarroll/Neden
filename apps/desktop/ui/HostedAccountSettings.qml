@@ -25,6 +25,7 @@ ColumnLayout {
             onClicked: pane.account.signIn()
         }
         ActionButton {
+            objectName: "cloudUpgradeButton"
             text: pane.account.allowance.plan === "trial" &&
                 (pane.account.allowance.words.used >= pane.account.allowance.words.limit ||
                  pane.account.allowance.explanations.used >= pane.account.allowance.explanations.limit)

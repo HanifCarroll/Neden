@@ -130,6 +130,7 @@ Item {
             }
         }
         ActionButton {
+            objectName: "connectAiFromExplanation"
             text: pane.session.study.account.enabled &&
                 pane.explanation.message.includes("allowance has been used") ? "Upgrade" : "Connect AI…"
             visible: pane.explanation.state === "failed"

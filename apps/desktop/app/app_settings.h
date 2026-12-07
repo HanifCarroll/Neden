@@ -98,6 +98,7 @@ public:
     void setCredentialWriter(std::function<void(const QString &, QByteArray, CredentialCompletion)> credentialHandler) {
         writer = std::move(credentialHandler);
     }
+    Q_INVOKABLE bool validAiEndpoint(const QString &endpoint) const { return AiClient::allowedEndpoint(QUrl(endpoint.trimmed())); }
     Q_INVOKABLE void testAiConnection(const QString &endpoint, const QString &model,
                                       const QString &key, bool noKeyRequired);
     bool hasAiCredential() const;
@@ -117,6 +118,7 @@ public:
 signals:
     void changed();
     void messageChanged();
+    void aiConnectionVerified();
 
 private:
     bool commit(const ConnectionSettings &connection, const LearningSettings &learning);

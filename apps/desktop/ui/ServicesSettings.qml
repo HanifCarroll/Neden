@@ -8,6 +8,8 @@ ColumnLayout {
     id: pane
     required property AppSettings settings
     required property HostedAccount account
+    property bool configuringCloud: account.enabled
+    readonly property bool savedEndpointSelected: endpointField.text === settings.endpoint
     function providerIndex(providerOptions, providerId) {
         for (let optionIndex = 0; optionIndex < providerOptions.length; ++optionIndex) {
             if (providerOptions[optionIndex].id === providerId)
@@ -17,14 +19,14 @@ ColumnLayout {
     }
     function saveSettings() {
         return settings.applyDraft({
-            endpoint: endpointField.text,
-            model: modelField.text,
+            endpoint: pane.settings.endpoint,
+            model: pane.settings.model,
             dictionary: dictionaryField.text,
             automaticSubtitles: automaticField.checked && automaticField.enabled,
             sourceLanguage: sourceLanguage.currentValue,
             explanationLanguage: explanationLanguage.currentValue,
             includeSecondary: includeSecondary.checked,
-            noKeyRequired: noKeyRequired.checked,
+            noKeyRequired: pane.settings.noKeyRequired,
             primaryProvider: primaryProvider.currentValue,
             fallbackEnabled: fallbackEnabled.checked,
             lookupHistoryEnabled: lookupHistoryEnabled.checked,
@@ -35,7 +37,7 @@ ColumnLayout {
         { name: "DeepSeek", endpoint: "https://api.deepseek.com", model: "deepseek-flash", url: "https://platform.deepseek.com/api_keys", cost: "DeepSeek bills per request. Add credit in your DeepSeek account." },
         { name: "OpenAI", endpoint: "https://api.openai.com/v1", model: "gpt-6-luna", url: "https://platform.openai.com/api-keys", cost: "OpenAI API usage is billed separately from ChatGPT." },
         { name: "OpenRouter", endpoint: "https://openrouter.ai/api/v1", model: "openrouter/free", url: "https://openrouter.ai/keys", cost: "OpenRouter offers free and paid models. Check the price of your selected model." },
-        { name: "Ollama", endpoint: "http://localhost:11434/v1", model: "qwen3:4b", url: "https://ollama.com/", cost: "Runs on your computer. Install Ollama and download the model before testing." },
+        { name: "Ollama", endpoint: "http://localhost:11434/v1", model: "qwen3:4b", url: "https://ollama.com/", cost: "Runs on your computer. Install Ollama and run ollama pull qwen3:4b before testing." },
         { name: "Custom", endpoint: "", model: "", url: "", cost: "Enter your provider’s API address and model under Advanced AI options." }
     ]
     function currentProvider() {
@@ -54,18 +56,18 @@ ColumnLayout {
         objectName: "aiModeChoice"
         Layout.fillWidth: true
         model: ["Neden Cloud (recommended)", "Use my own API key"]
-        currentIndex: pane.account.enabled ? 0 : 1
+        currentIndex: pane.configuringCloud ? 0 : 1
         Accessible.name: "AI connection"
-        onActivated: pane.account.enabled = currentIndex === 0
+        onActivated: pane.configuringCloud = currentIndex === 0
     }
     HostedAccountSettings {
         Layout.fillWidth: true
-        visible: pane.account.enabled
+        visible: pane.configuringCloud
         account: pane.account
     }
     ColumnLayout {
         objectName: "ownProviderSettings"
-        visible: !pane.account.enabled
+        visible: !pane.configuringCloud
         Layout.fillWidth: true
         spacing: Theme.space3
         Label {
@@ -81,11 +83,11 @@ ColumnLayout {
             Layout.fillWidth: true
             onActivated: {
                 const provider = pane.providers[currentIndex];
+                newAiKey.clear();
                 if (!provider.endpoint) return;
                 endpointField.text = provider.endpoint;
                 modelField.text = provider.model;
                 noKeyRequired.checked = currentIndex === 3;
-                newAiKey.clear();
             }
         }
         Label {
@@ -121,14 +123,17 @@ ColumnLayout {
             text: "Test & save"
             objectName: "testAiConnection"
             primary: true
-            enabled: !pane.settings.testingConnection && (noKeyRequired.checked || newAiKey.text.length > 0)
+            enabled: !pane.settings.testingConnection && pane.settings.validAiEndpoint(endpointField.text)
+                && modelField.text.trim().length > 0 && (noKeyRequired.checked || newAiKey.text.length > 0)
             onClicked: {
                 pane.settings.testAiConnection(endpointField.text, modelField.text, newAiKey.text, noKeyRequired.checked);
                 newAiKey.clear();
             }
         }
         Label {
-            text: pane.settings.hasAiCredential ? "AI connection saved" : ""
+            text: pane.settings.hasAiCredential && endpointField.text === pane.settings.endpoint
+                && modelField.text === pane.settings.model && noKeyRequired.checked === pane.settings.noKeyRequired
+                ? "AI connection saved" : ""
             visible: text.length > 0
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
@@ -136,9 +141,14 @@ ColumnLayout {
         }
         ActionButton {
             text: "Remove saved Neden key"
-            visible: pane.settings.hasNedenKey
+            visible: pane.savedEndpointSelected && pane.settings.hasNedenKey
             enabled: !pane.settings.testingConnection
             onClicked: pane.settings.removeNedenKey()
+        }
+        ActionButton {
+            text: "Use saved connection"
+            visible: pane.account.enabled && pane.savedEndpointSelected && pane.settings.hasAiCredential
+            onClicked: pane.account.enabled = false
         }
         SettingsDisclosure {
             objectName: "advancedAiSettings"
@@ -151,6 +161,7 @@ ColumnLayout {
             SearchField {
                 id: endpointField
                 objectName: "aiEndpointField"
+                onTextEdited: newAiKey.clear()
                 text: pane.settings.endpoint
                 Layout.fillWidth: true
                 Accessible.name: "API address"
@@ -168,12 +179,12 @@ ColumnLayout {
             }
             ActionButton {
                 text: Qt.platform.os === "osx" ? "Allow access in Keychain" : "Unlock saved key"
-                visible: !noKeyRequired.checked && !pane.settings.hasAiCredential
+                visible: pane.savedEndpointSelected && !noKeyRequired.checked && !pane.settings.hasAiCredential
                 enabled: !pane.settings.testingConnection
                 onClicked: pane.settings.connectServiceKey("ai")
             }
             Label {
-                visible: Qt.platform.os === "osx" && !noKeyRequired.checked && !pane.settings.hasAiCredential
+                visible: pane.savedEndpointSelected && Qt.platform.os === "osx" && !noKeyRequired.checked && !pane.settings.hasAiCredential
                 text: "If macOS asks about a saved Neden key, choose Always Allow to use it for future lookups."
                 color: Theme.muted
                 wrapMode: Text.WordWrap
@@ -334,6 +345,7 @@ ColumnLayout {
     }
     ActionButton {
         text: "Save settings"
+        enabled: !pane.settings.testingConnection
         objectName: "saveSettingsButton"
         onClicked: pane.saveSettings()
     }

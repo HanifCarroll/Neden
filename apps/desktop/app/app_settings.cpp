@@ -13,6 +13,13 @@ QVariantList choices(const QStringList &ids, const QStringList &names) {
         result.append(QVariantMap{{"id", ids[optionIndex]}, {"name", names[optionIndex]}});
     return result;
 }
+QJsonObject connectionFields(const ConnectionSettings &connection, const LearningSettings &learning) {
+    return {{"endpoint", connection.endpoint},
+            {"model", connection.model},
+            {"dictionary", connection.dictionary},
+            {"automaticSubtitles", connection.automaticSubtitles},
+            {"learning", learning.json()}};
+}
 } // namespace
 QJsonObject LearningSettings::json() const {
     return {{"sourceLanguage", sourceLanguage},
@@ -79,12 +86,7 @@ bool AppSettings::commit(const ConnectionSettings &next, const LearningSettings 
         setMessage("Use an HTTPS API base URL, a model ID, and an HTTPS dictionary URL containing %s.");
         return false;
     }
-    const QJsonObject fields{{"endpoint", next.endpoint},
-                             {"model", next.model},
-                             {"dictionary", next.dictionary},
-                             {"automaticSubtitles", next.automaticSubtitles},
-                             {"learning", learning.json()}};
-    if (!store.update(fields)) {
+    if (!store.update(connectionFields(next, learning))) {
         setMessage(store.error());
         return false;
     }
@@ -109,6 +111,7 @@ bool AppSettings::configureLearning(const QVariantMap &values) {
     }
 }
 bool AppSettings::applyDraft(const QVariantMap &draft) {
+    if (credentialPending) return false;
     try {
         const ConnectionSettings connection{
             QUrl(draft.value("endpoint").toString().trimmed()).toString(QUrl::StripTrailingSlash),
@@ -265,36 +268,57 @@ void AppSettings::testAiConnection(const QString &endpoint, const QString &model
             reply->deleteLater();
             auto *finishedProbe = connectionProbe.release();
             QTimer::singleShot(0, this, [probe = std::shared_ptr<AiClient>(finishedProbe)] { (void)probe; });
-            const auto finish = [guard = QPointer<AppSettings>(this), request](bool connected, const QString &message) {
+            const auto choices = body.value("choices").toArray();
+            const auto completion = choices.isEmpty() ? QString() :
+                choices.first().toObject().value("message").toObject().value("content").toString().trimmed();
+            if (failure != QNetworkReply::NoError || status != 200 || completion.isEmpty()) {
+                candidate->fill(0);
+                credentialPending = false;
+                if (status == 401) setMessage("The provider rejected the key you entered. Check it and try again.");
+                else if (status == 200) setMessage("The provider did not return a usable answer.");
+                else setMessage(networkFailureMessage(status, failure, "Connection test"));
+                return;
+            }
+            auto connection = connectionValues;
+            connection.endpoint = request.endpoint;
+            connection.model = request.model;
+            auto learning = learningValues;
+            learning.noKeyRequired = request.noKeyRequired;
+            const auto previous = connectionFields(connectionValues, learningValues);
+            const auto next = connectionFields(connection, learning);
+            const bool changedProfile = next != previous;
+            if (changedProfile && !store.update(next)) {
+                candidate->fill(0);
+                credentialPending = false;
+                setMessage(store.error());
+                return;
+            }
+            const auto finish = [guard = QPointer<AppSettings>(this), connection, learning, previous, changedProfile]
+                (bool connected, const QString &message) {
                 if (!guard) return;
                 guard->credentialPending = false;
                 if (!connected) {
+                    if (changedProfile && !guard->store.update(previous)) {
+                        guard->setMessage("Could not restore the previous connection settings. Your previous key is unchanged.");
+                        return;
+                    }
                     guard->setMessage(message);
                     return;
                 }
-                auto connection = guard->connectionValues;
-                connection.endpoint = request.endpoint;
-                connection.model = request.model;
-                auto learning = guard->learningValues;
-                learning.noKeyRequired = request.noKeyRequired;
-                if (guard->commit(connection, learning))
-                    guard->setMessage("Connected. Your AI settings are saved.");
+                guard->connectionValues = connection;
+                guard->learningValues = learning;
+                emit guard->changed();
+                emit guard->aiConnectionVerified();
+                guard->setMessage("Connected. Your AI settings are saved.");
             };
-            if (failure == QNetworkReply::NoError && body.value("choices").isArray() &&
-                !body.value("choices").toArray().isEmpty()) {
-                if (request.noKeyRequired) {
-                    finish(true, {});
-                } else {
-                    auto &save = ownCredentialWriter ? ownCredentialWriter : writer;
-                    save(request.endpoint, std::move(*candidate), [finish](QString message) {
-                        finish(message.startsWith("Key saved securely"), message);
-                    });
-                }
-                return;
+            if (request.noKeyRequired) {
+                finish(true, {});
+            } else {
+                auto &save = ownCredentialWriter ? ownCredentialWriter : writer;
+                save(request.endpoint, std::move(*candidate), [finish](QString message) {
+                    finish(message.startsWith("Key saved securely"), message);
+                });
             }
-            candidate->fill(0);
-            finish(false, status == 200 ? "The provider did not return a usable answer." :
-                   networkFailureMessage(status, failure, "Connection test"));
         });
         connect(reply, &QNetworkReply::readyRead, this, [reply] {
             if (reply->bytesAvailable() > 16384) reply->abort();

@@ -345,9 +345,34 @@ void NativeUiChecks::captureAtlas() {
     QVERIFY(mode);
     QVERIFY(mode->setProperty("currentIndex", 0));
     QVERIFY(QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 0)));
-    QVERIFY(study->account()->enabled() && !study->account()->connected());
+    QVERIFY(!study->account()->connected());
     if (snap("settings-cloud-signed-out"))
         return;
+    if (remaining.contains("settings-cloud-trial") || remaining.contains("settings-cloud-upgrade")) {
+        auto *account = study->account();
+        account->accessToken = "synthetic-setup-preview";
+        account->expiresAt = QDateTime::currentSecsSinceEpoch() + 300;
+        const auto restore = qScopeGuard([&] {
+            account->accessToken.clear();
+            account->expiresAt = 0;
+            account->accountSummary.clear();
+            emit account->changed();
+        });
+        account->accountSummary = {
+            {"plan", "trial"}, {"canSubscribe", true},
+            {"words", QVariantMap{{"used", 11}, {"limit", 200}}},
+            {"explanations", QVariantMap{{"used", 2}, {"limit", 30}}},
+        };
+        emit account->changed();
+        QTRY_COMPARE(item("cloudUpgradeButton")->property("text").toString(), QString("Account & billing"));
+        if (snap("settings-cloud-trial"))
+            return;
+        account->accountSummary.insert("words", QVariantMap{{"used", 200}, {"limit", 200}});
+        emit account->changed();
+        QTRY_COMPARE(item("cloudUpgradeButton")->property("text").toString(), QString("Upgrade"));
+        if (snap("settings-cloud-upgrade"))
+            return;
+    }
     QVERIFY(mode->setProperty("currentIndex", 1));
     QVERIFY(QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 1)));
     QVERIFY(!study->account()->enabled());
@@ -360,6 +385,8 @@ void NativeUiChecks::captureAtlas() {
         QVERIFY(QMetaObject::invokeMethod(providerChoice, "activated", Q_ARG(int, 0)));
         if (snap("settings-ai-provider"))
             return;
+        QVERIFY(item("aiEndpointField")->setProperty("text", study->settings()->endpoint()));
+        QVERIFY(item("aiModelField")->setProperty("text", study->settings()->model()));
     }
     auto *logging = item("lookupHistoryEnabledCheck");
     QVERIFY(logging && logging->isVisible());

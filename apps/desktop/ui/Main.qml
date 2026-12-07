@@ -411,6 +411,7 @@ ApplicationWindow {
                                 sourceComponent: ExplanationPane {
                                     seekKeyHandler: playerShortcuts.handleSeekKey
                                     session: root.session
+                                    onConnectAiRequested: root.openSettings(2)
                                     onFlashcardsRequested: root.openStudy(1)
                                 }
                             }

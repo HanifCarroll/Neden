@@ -59,6 +59,7 @@ signals:
     void changed();
     void browserRequested(const QUrl &url);
 private:
+    friend class NativeUiChecks;
     void acceptCallback();
     void exchange(QUrlQuery parameters, bool activate = false);
     void renew(bool activate = false);

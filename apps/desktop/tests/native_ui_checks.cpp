@@ -1159,8 +1159,8 @@ private slots:
         QVERIFY(model->setProperty("text", QString("draft-model")));
         QCOMPARE(study->settings()->endpoint(), original);
         QVERIFY(QMetaObject::invokeMethod(save, "clicked"));
-        QCOMPARE(study->settings()->endpoint(), QString("https://example.org/v1"));
-        QCOMPARE(study->settings()->model(), QString("draft-model"));
+        QCOMPARE(study->settings()->endpoint(), original);
+        QVERIFY(study->settings()->model() != "draft-model");
         QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
         QTRY_VERIFY(!dialog->property("opened").toBool());
         window->contentItem()->forceActiveFocus();
@@ -1197,7 +1197,7 @@ private slots:
         QVERIFY(model->setProperty("text", QString("unsaved-test-model")));
         QVERIFY(mode->setProperty("currentIndex", 0));
         QVERIFY(QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 0)));
-        QVERIFY(study->account()->enabled());
+        QVERIFY(!study->account()->enabled());
         QVERIFY(!provider->isVisible());
         QVERIFY(downloads->isVisible());
         for (const QSize size : {QSize(1280, 820), QSize(900, 540)}) {
