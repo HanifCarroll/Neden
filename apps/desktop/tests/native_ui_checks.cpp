@@ -451,10 +451,15 @@ private slots:
         auto *subtitle = visualItem(window->contentItem(), "primarySubtitleText");
         QVERIFY(subtitle);
         const auto verbOffset = cue.indexOf("okumadıysam") + 2;
+        auto *editor = subtitle->property("editor").value<QQuickItem *>();
+        QVERIFY(editor);
         QTRY_VERIFY(subtitle->isVisible() &&
-                    QRect(QPoint(), window->size()).contains(wordPoint(subtitle, verbOffset)));
+                    editor->contains(editor->mapFromScene(wordPoint(subtitle, verbOffset))));
+        const auto verbPoint = wordPoint(subtitle, verbOffset);
+        QTest::mouseMove(window, verbPoint);
+        QTRY_VERIFY(visualItem(subtitle, "subtitleWordHover"));
         server.holdFirstWordBatch = true;
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, wordPoint(subtitle, verbOffset));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, verbPoint);
         QTRY_COMPARE(study->words()->state(), QString("complete"));
         QVERIFY(server.heldWordBatch);
         auto *card = visualItem(window->contentItem(), "wordMeaningCard");
