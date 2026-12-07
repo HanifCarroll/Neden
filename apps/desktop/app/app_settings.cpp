@@ -214,10 +214,22 @@ bool AppSettings::hasAiCredential() const {
     return present;
 }
 
+void AppSettings::removeNedenKey() {
+    if (credentialPending || !hasNedenKey() || !ownCredentialRemover) return;
+    credentialPending = true;
+    setMessage("Removing the saved key…");
+    ownCredentialRemover(connectionValues.endpoint, [guard = QPointer<AppSettings>(this)](QString message) {
+        if (!guard) return;
+        guard->credentialPending = false;
+        emit guard->changed();
+        guard->setMessage(message);
+    });
+}
+
 void AppSettings::testAiConnection(const QString &endpoint, const QString &model,
                                    const QString &key, bool noKeyRequired) {
     if (credentialPending) return;
-    if (!noKeyRequired && !writer) {
+    if (!noKeyRequired && !ownCredentialWriter && !writer) {
         setMessage("Secure credential storage is unavailable.");
         return;
     }
@@ -273,7 +285,8 @@ void AppSettings::testAiConnection(const QString &endpoint, const QString &model
                 if (request.noKeyRequired) {
                     finish(true, {});
                 } else {
-                    writer(request.endpoint, std::move(*candidate), [finish](QString message) {
+                    auto &save = ownCredentialWriter ? ownCredentialWriter : writer;
+                    save(request.endpoint, std::move(*candidate), [finish](QString message) {
                         finish(message.startsWith("Key saved securely"), message);
                     });
                 }

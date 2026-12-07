@@ -50,6 +50,8 @@ class AppSettings : public QObject {
     Q_PROPERTY(QString primaryProvider READ primaryProvider NOTIFY changed)
     Q_PROPERTY(bool noKeyRequired READ noKeyRequired NOTIFY changed)
     Q_PROPERTY(bool fallbackEnabled READ fallbackEnabled NOTIFY changed)
+    Q_PROPERTY(bool hasAiCredential READ hasAiCredential NOTIFY messageChanged)
+    Q_PROPERTY(bool hasNedenKey READ hasNedenKey NOTIFY messageChanged)
     Q_PROPERTY(bool testingConnection READ testingConnection NOTIFY messageChanged)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
 public:
@@ -98,7 +100,17 @@ public:
     }
     Q_INVOKABLE void testAiConnection(const QString &endpoint, const QString &model,
                                       const QString &key, bool noKeyRequired);
-    Q_INVOKABLE bool hasAiCredential() const;
+    bool hasAiCredential() const;
+    bool hasNedenKey() const { return ownCredentialExists && ownCredentialExists(connectionValues.endpoint); }
+    Q_INVOKABLE void removeNedenKey();
+    using CredentialWriter = std::function<void(const QString &, QByteArray, CredentialCompletion)>;
+    void setNedenCredentialAccess(
+        CredentialWriter save, std::function<bool(const QString &)> exists,
+        std::function<void(const QString &, CredentialCompletion)> remove) {
+        ownCredentialWriter = std::move(save);
+        ownCredentialExists = std::move(exists);
+        ownCredentialRemover = std::move(remove);
+    }
     void setCredentialReader(AiClient::CredentialReader reader) { credentialReader = std::move(reader); }
     Q_INVOKABLE void saveServiceKey(const QString &service, const QString &key);
     Q_INVOKABLE void connectServiceKey(const QString &service);
@@ -121,5 +133,8 @@ private:
     AiClient::CredentialReader credentialReader;
     std::unique_ptr<AiClient> connectionProbe;
     std::function<void(const QString &, CredentialCompletion)> authorizer;
-    std::function<void(const QString &, QByteArray, CredentialCompletion)> writer;
+    CredentialWriter writer;
+    CredentialWriter ownCredentialWriter;
+    std::function<bool(const QString &)> ownCredentialExists;
+    std::function<void(const QString &, CredentialCompletion)> ownCredentialRemover;
 };

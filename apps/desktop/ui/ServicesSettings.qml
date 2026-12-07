@@ -128,11 +128,17 @@ ColumnLayout {
             }
         }
         Label {
-            text: pane.settings.hasAiCredential() ? "AI connection saved" : ""
+            text: pane.settings.hasAiCredential ? "AI connection saved" : ""
             visible: text.length > 0
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
             color: Theme.muted
+        }
+        ActionButton {
+            text: "Remove saved Neden key"
+            visible: pane.settings.hasNedenKey
+            enabled: !pane.settings.testingConnection
+            onClicked: pane.settings.removeNedenKey()
         }
         SettingsDisclosure {
             objectName: "advancedAiSettings"
@@ -162,12 +168,12 @@ ColumnLayout {
             }
             ActionButton {
                 text: Qt.platform.os === "osx" ? "Allow access in Keychain" : "Unlock saved key"
-                visible: !noKeyRequired.checked && !pane.settings.hasAiCredential()
+                visible: !noKeyRequired.checked && !pane.settings.hasAiCredential
                 enabled: !pane.settings.testingConnection
                 onClicked: pane.settings.connectServiceKey("ai")
             }
             Label {
-                visible: Qt.platform.os === "osx" && !noKeyRequired.checked && !pane.settings.hasAiCredential()
+                visible: Qt.platform.os === "osx" && !noKeyRequired.checked && !pane.settings.hasAiCredential
                 text: "If macOS asks about a saved Neden key, choose Always Allow to use it for future lookups."
                 color: Theme.muted
                 wrapMode: Text.WordWrap

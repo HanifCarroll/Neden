@@ -148,6 +148,14 @@ int main(int argc, char **argv) {
     });
     study.settings()->setCredentialAuthorizer([&](const QString &endpoint, CredentialStore::Completion completed) { credentials.authorize(endpoint, std::move(completed)); });
     study.settings()->setCredentialWriter([&](const QString &endpoint, QByteArray key, CredentialStore::Completion completed) { credentials.save(endpoint, std::move(key), std::move(completed)); });
+    study.settings()->setNedenCredentialAccess(
+        [&](const QString &endpoint, QByteArray key, CredentialStore::Completion completion) {
+            credentials.saveNedenKey(endpoint, std::move(key), std::move(completion));
+        },
+        [&](const QString &endpoint) { return credentials.hasNedenKey(endpoint); },
+        [&](const QString &endpoint, CredentialStore::Completion completion) {
+            credentials.removeNedenKey(endpoint, std::move(completion));
+        });
     study.subtitles()->setSubtitleLoginReader([&] { return credentials.subtitleLogin(); });
     LearningSession session(&playbackEngine);
     session.setStudyServices(&study);
