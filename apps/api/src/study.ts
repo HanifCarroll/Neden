@@ -42,7 +42,7 @@ export async function study(
   const global = env.ACCOUNT_USAGE.get(
     env.ACCOUNT_USAGE.idFromName("__global_budget"),
   );
-  const capacity = await global.reserveGlobalBudget(reserved.trial);
+  const capacity = await global.reserveGlobalBudget(reserved.trial).catch(() => "daily_capacity" as const);
   if (capacity === "daily_capacity" || capacity === "trial_paused") {
     await usage.finish(requestId, null, null, true);
     const message = capacity === "trial_paused"

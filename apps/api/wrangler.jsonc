@@ -53,6 +53,9 @@
         "GLOBAL_DAILY_REQUEST_LIMIT": "2000",
         "MONTHLY_WORD_LIMIT": "1000",
         "MONTHLY_EXPLANATION_LIMIT": "300",
+        "TRIAL_WORD_LIMIT": "200",
+        "TRIAL_EXPLANATION_LIMIT": "30",
+        "GLOBAL_DAILY_TRIAL_LIMIT": "150",
         "STRIPE_PRICE_ID": "price_1UUvDSK7alsSe3q54tjIZBWt",
         "EMAIL_FROM": "accounts@mail.neden.hanifcarroll.com",
         "STRIPE_PORTAL_CONFIGURATION_ID": "bpc_1UUw5RK7alsSe3q5D5bt2XlG"

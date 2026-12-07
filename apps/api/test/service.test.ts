@@ -346,6 +346,30 @@ describe("hosted provider transport", () => {
 
 describe("line word streaming relay", () => {
   afterEach(() => vi.restoreAllMocks());
+  it("restores the reservation when the daily budget cannot be checked", async () => {
+    const finish = vi.fn().mockResolvedValue({});
+    const usage = {
+      reserve: vi.fn().mockResolvedValue({ ok: true, trial: false }),
+      finish,
+      reserveGlobalBudget: vi.fn().mockRejectedValue(new Error("temporary storage outage")),
+    };
+    const testEnv = {
+      ...bindings, AI_ENABLED: "true", DEEPSEEK_API_KEY: "test-key",
+      ACCOUNT_USAGE: { idFromName: (name: string) => name, get: () => usage },
+    } as unknown as Env;
+    const provider = vi.spyOn(globalThis, "fetch");
+    const requestId = crypto.randomUUID();
+    const request = new Request("https://api.example.test/v1/study", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": requestId },
+      body: JSON.stringify({ operation: "word", word: "Eyvallah", context }),
+    });
+    await expect(study(request, testEnv, "account-test", { waitUntil() {} }))
+      .rejects.toMatchObject({ status: 503 });
+    expect(finish).toHaveBeenCalledWith(requestId, null, null, true);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
   it("returns SSE and records the streamed token usage once", async () => {
     const finish = vi.fn().mockResolvedValue({});
     const usage = {reserve: vi.fn().mockResolvedValue({ok: true}), finish, reserveGlobalBudget: vi.fn().mockResolvedValue("available")};

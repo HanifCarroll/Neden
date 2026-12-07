@@ -23,8 +23,9 @@ reservation charged.
 
 ## Before switching the desktop release
 
-1. Pass the isolated D1 and Worker tests. In the staging environment, verify
-   sign-up and a real verification email, trial use, Stripe test Checkout,
+1. Pass the isolated D1 and Worker tests. Apply staging migrations, provision
+   a staging-only `TRIAL_EMAIL_SECRET` as a Worker secret, and keep the test
+   account in `SANDBOX_ACCOUNT_IDS`. In the staging environment, verify sign-up and a real verification email, trial use, Stripe test Checkout,
    Portal cancellation, the desktop OAuth callback, and Keychain restoration
    after quitting and reopening the desktop app.
 2. In the HC Studio LLC account, verify live charges are enabled. Create a
@@ -51,8 +52,8 @@ reservation charged.
 6. Run `bun run deploy:production` after the approved changes merge. Check
    `/health`, `/v1/config`, email delivery, and a trial lookup. Check Stripe
    webhook delivery status and inspect Worker error metrics.
-7. From `apps/website`, run `bun run build:production` with the existing
-   website analytics environment, then deploy the public website Worker.
+7. From `apps/website`, run `bun run deploy:production` with the existing
+   website analytics environment.
    Verify the account, terms, and privacy pages on the public domain.
 8. Build the production desktop release with both CMake Cloud origins set
    to production. Test the fresh download and install, browser callback, and
