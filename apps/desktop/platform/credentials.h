@@ -12,8 +12,10 @@ public:
     using Completion = std::function<void(QString)>;
     explicit CredentialStore(QObject *parent = nullptr) : QObject(parent) {}
     QByteArray read(const QString &endpoint, bool alternate = false);
+    QByteArray readShared(const QString &endpoint);
     QByteArray subtitleLogin() const;
-    void authorize(const QString &endpoint, Completion completed, bool alternate = false);
+    void authorize(const QString &endpoint, Completion completed, bool alternate = false,
+                   bool sharedOnly = false);
     void save(const QString &endpoint, QByteArray key, Completion completed);
     void saveNedenKey(const QString &endpoint, bool alternate, QByteArray key, Completion completed);
     void removeNedenKey(const QString &endpoint, bool alternate, Completion completed);

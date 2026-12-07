@@ -12,7 +12,7 @@ bool AiClient::allowedEndpoint(const QUrl &url) {
            url.userInfo().isEmpty() && !url.hasQuery() && !url.hasFragment();
 }
 bool AiClient::usesHostedAccount() const { return hosted && hosted->enabled(); }
-QNetworkReply *AiClient::post(const ChatRequest &options) {
+QNetworkReply *AiClient::post(const ChatRequest &options, const CredentialReader &credentialOverride) {
     if (usesHostedAccount()) {
         if (options.hostedBody.isEmpty()) throw std::runtime_error("Missing hosted study context.");
         return hosted->postStudy(options.hostedBody);
@@ -29,7 +29,7 @@ QNetworkReply *AiClient::post(const ChatRequest &options) {
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(options.timeoutMs);
     if (!options.noKeyRequired) {
-        auto key = readCredential(options.endpoint);
+        auto key = (credentialOverride ? credentialOverride : readCredential)(options.endpoint);
         if (key.isEmpty() || key.size() > 512 || key.contains('\r') || key.contains('\n'))
             throw std::runtime_error(
                 "Connect AI in Settings to look up words and explain subtitles.");

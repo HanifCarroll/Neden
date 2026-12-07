@@ -16,18 +16,24 @@ if [ "$(uname -s)" = Darwin ]; then
 fi
 
 if [ "$command_name" = core-test ]; then
-    cmake -S "$repo_root/apps/desktop" -B "$build_directory" -DCMAKE_BUILD_TYPE=Release -DNEDEN_CORE_ONLY=ON
+    set -- -DCMAKE_BUILD_TYPE=Release -DNEDEN_CORE_ONLY=ON
 elif [ "$(uname -s)" = Darwin ]; then
     set -- -DCMAKE_BUILD_TYPE=Release -DNEDEN_NATIVE_UI_CHECKS=OFF -DQT_QML_GENERATE_QMLLS_INI=ON \
         -DNEDEN_MPV_FRAMEWORKS="${NEDEN_MPV_FRAMEWORKS:-$repo_root/.cache/playback-frameworks}"
     if [ -n "${NEDEN_SIGNING_IDENTITY:-}" ]; then
         set -- "$@" "-DNEDEN_SIGNING_IDENTITY=$NEDEN_SIGNING_IDENTITY"
     fi
-    cmake -S "$repo_root/apps/desktop" -B "$build_directory" "$@"
 else
-    cmake -S "$repo_root/apps/desktop" -B "$build_directory" -DCMAKE_BUILD_TYPE=Release -DNEDEN_NATIVE_UI_CHECKS=OFF -DQT_QML_GENERATE_QMLLS_INI=ON \
+    set -- -DCMAKE_BUILD_TYPE=Release -DNEDEN_NATIVE_UI_CHECKS=OFF -DQT_QML_GENERATE_QMLLS_INI=ON \
         -DAUDITED_MPV_PREFIX="${AUDITED_MPV_PREFIX:?Set AUDITED_MPV_PREFIX to the reviewed LGPL runtime}"
 fi
+if [ -n "${NEDEN_CLOUD_API_ORIGIN:-}" ]; then
+    set -- "$@" "-DNEDEN_CLOUD_API_ORIGIN=$NEDEN_CLOUD_API_ORIGIN"
+fi
+if [ -n "${NEDEN_CLOUD_WEBSITE_ORIGIN:-}" ]; then
+    set -- "$@" "-DNEDEN_CLOUD_WEBSITE_ORIGIN=$NEDEN_CLOUD_WEBSITE_ORIGIN"
+fi
+cmake -S "$repo_root/apps/desktop" -B "$build_directory" "$@"
 cmake --build "$build_directory" --parallel "${NEDEN_BUILD_JOBS:-4}"
 
 # 2. Run only the requested operation against the configured build.

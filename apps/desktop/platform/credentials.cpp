@@ -53,9 +53,12 @@ QByteArray CredentialStore::read(const QString &endpoint, bool alternate) {
         return key;
     }
     key.fill(0);
+    return readShared(endpoint);
+}
+QByteArray CredentialStore::readShared(const QString &endpoint) {
     if (authorizedKeys.contains(endpoint))
         return authorizedKeys.value(endpoint);
-    key = readCredentialWithoutInteraction(serviceName(endpoint), "api-key");
+    auto key = readCredentialWithoutInteraction(serviceName(endpoint), "api-key");
     if (validSecret(key, "api-key")) {
         authorizedKeys.insert(endpoint, key);
         return key;
@@ -66,7 +69,8 @@ QByteArray CredentialStore::read(const QString &endpoint, bool alternate) {
 QByteArray CredentialStore::subtitleLogin() const {
     return authorizedKeys.value("opensubtitles-login");
 }
-void CredentialStore::authorize(const QString &endpoint, Completion completed, bool alternate) {
+void CredentialStore::authorize(const QString &endpoint, Completion completed, bool alternate,
+                                bool sharedOnly) {
     if (operationPending) {
         completed("Finish the current credential operation first.");
         return;
@@ -74,7 +78,7 @@ void CredentialStore::authorize(const QString &endpoint, Completion completed, b
     operationPending = true;
     const QStringList accounts = endpoint == "https://api.opensubtitles.com/api/v1"
         ? QStringList{"api-key", "login"} : QStringList{"api-key"};
-    readAccounts(endpoint, accounts, 0, {}, std::move(completed), alternate);
+    readAccounts(endpoint, accounts, 0, {}, std::move(completed), alternate, sharedOnly);
 }
 void CredentialStore::readAccounts(const QString &endpoint, const QStringList &accounts, int index,
                                   QHash<QString, QByteArray> values, Completion completed, bool alternate, bool legacy) {

@@ -200,7 +200,7 @@ void AppSettings::connectServiceKey(const QString &service) {
         return;
     credentialPending = true;
     setMessage("Connecting to the system credential store…");
-    authorizer(endpoint, [guard = QPointer<AppSettings>(this)](QString message) {
+    authorizer(endpoint, service == "luna", [guard = QPointer<AppSettings>(this)](QString message) {
         if (guard) {
             guard->credentialPending = false;
             guard->setMessage(message);
@@ -224,7 +224,7 @@ bool AppSettings::usesAlternateNedenKey(const QString &endpoint) const {
 bool AppSettings::hasNedenKey(const QString &endpoint) const {
     const auto address = QUrl(endpoint.trimmed()).toString(QUrl::StripTrailingSlash);
     return AiClient::allowedEndpoint(QUrl(address)) && ownCredentialExists &&
-        ownCredentialExists(address, usesAlternateNedenKey(address));
+        (ownCredentialExists(address, false) || ownCredentialExists(address, true));
 }
 
 void AppSettings::removeNedenKey(const QString &endpoint) {

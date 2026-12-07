@@ -91,7 +91,8 @@ public:
     Q_INVOKABLE QUrl dictionaryUrl(const QString &term);
     static QUrl buildDictionaryUrl(const QString &pattern, const QString &term);
     using CredentialCompletion = std::function<void(QString)>;
-    void setCredentialAuthorizer(std::function<void(const QString &, CredentialCompletion)> credentialHandler) {
+    using CredentialAuthorizer = std::function<void(const QString &, bool, CredentialCompletion)>;
+    void setCredentialAuthorizer(CredentialAuthorizer credentialHandler) {
         authorizer = std::move(credentialHandler);
     }
     void setCredentialWriter(std::function<void(const QString &, QByteArray, CredentialCompletion)> credentialHandler) {
@@ -135,7 +136,7 @@ private:
     bool credentialPending = false;
     AiClient::CredentialReader credentialReader;
     std::unique_ptr<AiClient> connectionProbe;
-    std::function<void(const QString &, CredentialCompletion)> authorizer;
+    CredentialAuthorizer authorizer;
     CredentialWriter writer;
     NedenCredentialWriter ownCredentialWriter;
     std::function<bool(const QString &, bool)> ownCredentialExists;

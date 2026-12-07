@@ -965,7 +965,7 @@ private slots:
                 stagedSave = std::move(done);
             },
             [&](const QString &endpoint, bool alternate) {
-                return !alternate && endpoint == inactiveEndpoint;
+                return alternate && endpoint == inactiveEndpoint;
             },
             [&](const QString &endpoint, bool alternate, AppSettings::CredentialCompletion completed) {
                 removedEndpoint = endpoint;
@@ -1006,6 +1006,54 @@ private slots:
         QTRY_VERIFY(!failedSettings.testingConnection());
         QCOMPARE(writes, 1);
         QVERIFY(failedSettings.endpoint() != candidate);
+    }
+
+    void lunaUsesItsOwnCredentialAtTheSameEndpoint() {
+        QTemporaryDir directory;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QList<QByteArray> authorizations;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                auto received = socket->property("received").toByteArray() + socket->readAll();
+                const auto endOfHeaders = received.indexOf("\r\n\r\n");
+                if (endOfHeaders < 0) {
+                    socket->setProperty("received", received);
+                    return;
+                }
+                for (const auto &line : received.left(endOfHeaders).split('\n'))
+                    if (line.toLower().startsWith("authorization:"))
+                        authorizations.append(line.trimmed());
+                socket->write("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                socket->disconnectFromHost();
+            });
+            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+        });
+        const auto endpoint = QString("http://127.0.0.1:%1").arg(server.serverPort());
+        StudyServices study(directory.path(), [](const QString &) { return QByteArray("guided-project"); },
+                           nullptr, "https://api.opensubtitles.com/api/v1", endpoint);
+        QVERIFY(study.settings()->configure(endpoint, "personal-model", "https://example.org/%s", false));
+        study.explanation()->setLunaCredentialReader([](const QString &) { return QByteArray("luna-project"); });
+        study.explanation()->explain("Ev", "Eve gidiyorum.");
+        QTRY_COMPARE(authorizations.size(), 1);
+        QCOMPARE(authorizations.first(), QByteArray("Authorization: Bearer guided-project"));
+
+        auto learning = study.settings()->learningSettings();
+        learning.insert("primaryProvider", "luna");
+        QVERIFY(study.settings()->configureLearning(learning));
+        study.explanation()->explain("Ev", "Eve gidiyorum.");
+        QTRY_COMPARE(authorizations.size(), 2);
+        QCOMPARE(authorizations.last(), QByteArray("Authorization: Bearer luna-project"));
+
+        bool openedSharedKey = false;
+        study.settings()->setCredentialAuthorizer(
+            [&](const QString &, bool sharedOnly, AppSettings::CredentialCompletion completed) {
+                openedSharedKey = sharedOnly;
+                completed("Connected.");
+            });
+        study.settings()->connectServiceKey("luna");
+        QVERIFY(openedSharedKey);
     }
 
     void optedInFallbackWaitsAndUsesOnlyOneAlternateAttempt() {
