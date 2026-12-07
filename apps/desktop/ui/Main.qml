@@ -294,6 +294,7 @@ ApplicationWindow {
             sourceComponent: StudyPane {
                 session: root.session
                 onDismissed: studyDrawer.close()
+                onConnectAiRequested: root.openSettings(2)
             }
         }
     }
@@ -330,6 +331,7 @@ ApplicationWindow {
                         screenshotResult.text = saved ? "Screenshot saved" : "The screenshot could not be saved. Choose a writable folder.";
                         screenshotResult.open();
                     }
+                    onConnectAiRequested: root.openSettings(2)
                     onFullscreenRequested: root.fullscreen()
                     onVideoClicked: {
                         if (root.session.paused && root.transcriptOpen) {

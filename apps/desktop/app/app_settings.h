@@ -1,5 +1,7 @@
 #pragma once
 #include "profile_store.h"
+#include "ai_client.h"
+#include <memory>
 #include "language_catalog.h"
 #include <QObject>
 #include <QVariantMap>
@@ -48,6 +50,7 @@ class AppSettings : public QObject {
     Q_PROPERTY(QString primaryProvider READ primaryProvider NOTIFY changed)
     Q_PROPERTY(bool noKeyRequired READ noKeyRequired NOTIFY changed)
     Q_PROPERTY(bool fallbackEnabled READ fallbackEnabled NOTIFY changed)
+    Q_PROPERTY(bool testingConnection READ testingConnection NOTIFY messageChanged)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
 public:
     explicit AppSettings(ProfileStore &store, QObject *parent = nullptr);
@@ -76,6 +79,7 @@ public:
     bool noKeyRequired() const { return learningValues.noKeyRequired; }
     bool fallbackEnabled() const { return learningValues.fallbackEnabled; }
     QString message() const { return statusText; }
+    bool testingConnection() const { return credentialPending; }
     QVariantList wordProviders() const;
     QVariantList primaryProviders() const;
     QVariantList credentialServices() const;
@@ -92,6 +96,10 @@ public:
     void setCredentialWriter(std::function<void(const QString &, QByteArray, CredentialCompletion)> credentialHandler) {
         writer = std::move(credentialHandler);
     }
+    Q_INVOKABLE void testAiConnection(const QString &endpoint, const QString &model,
+                                      const QString &key, bool noKeyRequired);
+    Q_INVOKABLE bool hasAiCredential() const;
+    void setCredentialReader(AiClient::CredentialReader reader) { credentialReader = std::move(reader); }
     Q_INVOKABLE void saveServiceKey(const QString &service, const QString &key);
     Q_INVOKABLE void connectServiceKey(const QString &service);
 signals:
@@ -110,6 +118,8 @@ private:
     LearningSettings learningValues;
     QString statusText;
     bool credentialPending = false;
+    AiClient::CredentialReader credentialReader;
+    std::unique_ptr<AiClient> connectionProbe;
     std::function<void(const QString &, CredentialCompletion)> authorizer;
     std::function<void(const QString &, QByteArray, CredentialCompletion)> writer;
 };

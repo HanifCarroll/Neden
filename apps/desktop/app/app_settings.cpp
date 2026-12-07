@@ -1,6 +1,8 @@
 #include <QPointer>
 #include "app_settings.h"
-#include "ai_client.h"
+#include "network_error.h"
+#include <QTimer>
+#include <QJsonArray>
 #include <stdexcept>
 namespace {
 const QStringList wordIds{"ai", "off"};
@@ -201,4 +203,93 @@ void AppSettings::connectServiceKey(const QString &service) {
             guard->setMessage(message);
         }
     });
+}
+
+bool AppSettings::hasAiCredential() const {
+    if (learningValues.noKeyRequired) return true;
+    if (!credentialReader) return false;
+    auto key = credentialReader(connectionValues.endpoint);
+    const bool present = !key.isEmpty();
+    key.fill(0);
+    return present;
+}
+
+void AppSettings::testAiConnection(const QString &endpoint, const QString &model,
+                                   const QString &key, bool noKeyRequired) {
+    if (credentialPending) return;
+    if (!noKeyRequired && !writer) {
+        setMessage("Secure credential storage is unavailable.");
+        return;
+    }
+    const auto address = QUrl(endpoint.trimmed()).toString(QUrl::StripTrailingSlash);
+    const auto selectedModel = model.trimmed();
+    if (!AiClient::allowedEndpoint(QUrl(address)) || selectedModel.isEmpty() || selectedModel.size() > 200) {
+        setMessage("Enter a valid API address and model under Advanced AI options.");
+        return;
+    }
+    auto candidate = std::make_shared<QByteArray>(key.trimmed().toUtf8());
+    if (!noKeyRequired && candidate->isEmpty()) {
+        setMessage("Paste your provider’s API key to test it.");
+        return;
+    }
+    credentialPending = true;
+    setMessage("Testing the connection…");
+    connectionProbe = std::make_unique<AiClient>([candidate](const QString &) { return *candidate; });
+    ChatRequest request;
+    request.endpoint = address;
+    request.model = selectedModel;
+    request.noKeyRequired = noKeyRequired;
+    request.streamResponse = false;
+    request.maxTokens = 8;
+    request.timeoutMs = 15000;
+    request.responseLimitBytes = 16384;
+    request.messages = {QJsonObject{{"role", "user"}, {"content", "Reply OK."}}};
+    try {
+        auto *reply = connectionProbe->post(request);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, candidate, request] {
+            const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const auto body = QJsonDocument::fromJson(reply->readAll()).object();
+            const auto failure = reply->error();
+            reply->deleteLater();
+            auto *finishedProbe = connectionProbe.release();
+            QTimer::singleShot(0, this, [probe = std::shared_ptr<AiClient>(finishedProbe)] { (void)probe; });
+            const auto finish = [guard = QPointer<AppSettings>(this), request](bool connected, const QString &message) {
+                if (!guard) return;
+                guard->credentialPending = false;
+                if (!connected) {
+                    guard->setMessage(message);
+                    return;
+                }
+                auto connection = guard->connectionValues;
+                connection.endpoint = request.endpoint;
+                connection.model = request.model;
+                auto learning = guard->learningValues;
+                learning.noKeyRequired = request.noKeyRequired;
+                if (guard->commit(connection, learning))
+                    guard->setMessage("Connected. Your AI settings are saved.");
+            };
+            if (failure == QNetworkReply::NoError && body.value("choices").isArray() &&
+                !body.value("choices").toArray().isEmpty()) {
+                if (request.noKeyRequired) {
+                    finish(true, {});
+                } else {
+                    writer(request.endpoint, std::move(*candidate), [finish](QString message) {
+                        finish(message.startsWith("Key saved securely"), message);
+                    });
+                }
+                return;
+            }
+            candidate->fill(0);
+            finish(false, status == 200 ? "The provider did not return a usable answer." :
+                   networkFailureMessage(status, failure, "Connection test"));
+        });
+        connect(reply, &QNetworkReply::readyRead, this, [reply] {
+            if (reply->bytesAvailable() > 16384) reply->abort();
+        });
+    } catch (const std::exception &error) {
+        candidate->fill(0);
+        connectionProbe.reset();
+        credentialPending = false;
+        setMessage(QString::fromUtf8(error.what()));
+    }
 }

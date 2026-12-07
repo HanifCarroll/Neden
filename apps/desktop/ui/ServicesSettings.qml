@@ -31,9 +31,20 @@ ColumnLayout {
             wordProvider: wordProvider.currentValue
         });
     }
+    readonly property var providers: [
+        { name: "DeepSeek", endpoint: "https://api.deepseek.com", model: "deepseek-flash", url: "https://platform.deepseek.com/api_keys", cost: "DeepSeek bills per request. Add credit in your DeepSeek account." },
+        { name: "OpenAI", endpoint: "https://api.openai.com/v1", model: "gpt-6-luna", url: "https://platform.openai.com/api-keys", cost: "OpenAI API usage is billed separately from ChatGPT." },
+        { name: "OpenRouter", endpoint: "https://openrouter.ai/api/v1", model: "openrouter/free", url: "https://openrouter.ai/keys", cost: "OpenRouter offers free and paid models. Check the price of your selected model." },
+        { name: "Ollama", endpoint: "http://localhost:11434/v1", model: "qwen3:4b", url: "https://ollama.com/", cost: "Runs on your computer. Install Ollama and download the model before testing." },
+        { name: "Custom", endpoint: "", model: "", url: "", cost: "Enter your provider’s API address and model under Advanced AI options." }
+    ]
+    function currentProvider() {
+        const configured = providers.findIndex(provider => provider.endpoint === settings.endpoint);
+        return configured >= 0 ? configured : providers.length - 1;
+    }
     spacing: Theme.space4
     Label {
-        text: "Explanations and word lookups"
+        text: "Connect AI"
         color: Theme.ink
         font.pixelSize: Theme.title
         Layout.fillWidth: true
@@ -42,7 +53,7 @@ ColumnLayout {
     ChoiceBox {
         objectName: "aiModeChoice"
         Layout.fillWidth: true
-        model: ["Neden Cloud", "My own API key"]
+        model: ["Neden Cloud (recommended)", "Use my own API key"]
         currentIndex: pane.account.enabled ? 0 : 1
         Accessible.name: "AI connection"
         onActivated: pane.account.enabled = currentIndex === 0
@@ -58,40 +69,113 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.space3
         Label {
-            text: "API address"
+            text: "AI provider"
             color: Theme.muted
         }
-        SearchField {
-            id: endpointField
-            objectName: "aiEndpointField"
-            text: pane.settings.endpoint
+        ChoiceBox {
+            id: providerChoice
+            objectName: "guidedAiProviderChoice"
+            model: pane.providers
+            textRole: "name"
+            currentIndex: pane.currentProvider()
             Layout.fillWidth: true
-            Accessible.name: "API address"
+            onActivated: {
+                const provider = pane.providers[currentIndex];
+                if (!provider.endpoint) return;
+                endpointField.text = provider.endpoint;
+                modelField.text = provider.model;
+                noKeyRequired.checked = currentIndex === 3;
+                newAiKey.clear();
+            }
         }
         Label {
-            text: "Model"
+            text: pane.providers[Math.max(0, providerChoice.currentIndex)].cost
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
+            color: Theme.muted
+        }
+        ActionButton {
+            readonly property string providerUrl: pane.providers[Math.max(0, providerChoice.currentIndex)].url
+            text: providerChoice.currentIndex === 3 ? "Get Ollama" : "Get an API key"
+            visible: providerUrl.length > 0
+            onClicked: Qt.openUrlExternally(providerUrl)
+        }
+        Label {
+            visible: !noKeyRequired.checked
+            text: "Create a key with your provider, paste it here, then test the connection."
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
             color: Theme.muted
         }
         SearchField {
-            id: modelField
-            objectName: "aiModelField"
-            text: pane.settings.model
+            id: newAiKey
+            objectName: "guidedAiKey"
+            visible: !noKeyRequired.checked
+            maximumLength: 512
+            echoMode: TextInput.Password
+            placeholderText: "Provider API key"
+            Accessible.name: "Provider API key"
             Layout.fillWidth: true
-            Accessible.name: "AI model ID"
         }
-        ServiceCredentials {
+        ActionButton {
+            text: "Test & save"
+            objectName: "testAiConnection"
+            primary: true
+            enabled: !pane.settings.testingConnection && (noKeyRequired.checked || newAiKey.text.length > 0)
+            onClicked: {
+                pane.settings.testAiConnection(endpointField.text, modelField.text, newAiKey.text, noKeyRequired.checked);
+                newAiKey.clear();
+            }
+        }
+        Label {
+            text: pane.settings.hasAiCredential() ? "AI connection saved" : ""
+            visible: text.length > 0
+            wrapMode: Text.WordWrap
             Layout.fillWidth: true
-            settings: pane.settings
-            service: "ai"
-            prepareConnection: pane.saveSettings
+            color: Theme.muted
         }
         SettingsDisclosure {
             objectName: "advancedAiSettings"
             title: "Advanced AI options"
             Layout.fillWidth: true
+            Label {
+                text: "API address"
+                color: Theme.muted
+            }
+            SearchField {
+                id: endpointField
+                objectName: "aiEndpointField"
+                text: pane.settings.endpoint
+                Layout.fillWidth: true
+                Accessible.name: "API address"
+            }
+            Label {
+                text: "Model"
+                color: Theme.muted
+            }
+            SearchField {
+                id: modelField
+                objectName: "aiModelField"
+                text: pane.settings.model
+                Layout.fillWidth: true
+                Accessible.name: "AI model ID"
+            }
+            ActionButton {
+                text: Qt.platform.os === "osx" ? "Allow access in Keychain" : "Unlock saved key"
+                visible: !noKeyRequired.checked && !pane.settings.hasAiCredential()
+                enabled: !pane.settings.testingConnection
+                onClicked: pane.settings.connectServiceKey("ai")
+            }
+            Label {
+                visible: Qt.platform.os === "osx" && !noKeyRequired.checked && !pane.settings.hasAiCredential()
+                text: "If macOS asks about a saved Neden key, choose Always Allow to use it for future lookups."
+                color: Theme.muted
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
             CheckBox {
                 id: noKeyRequired
-                text: "Configured endpoint does not require an API key"
+                text: "This provider does not require an API key"
                 checked: pane.settings.noKeyRequired
             }
             Label {

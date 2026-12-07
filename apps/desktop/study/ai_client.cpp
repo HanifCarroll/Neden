@@ -32,7 +32,7 @@ QNetworkReply *AiClient::post(const ChatRequest &options) {
         auto key = readCredential(options.endpoint);
         if (key.isEmpty() || key.size() > 512 || key.contains('\r') || key.contains('\n'))
             throw std::runtime_error(
-                "The saved credential is missing or Keychain access is unavailable. No request was sent.");
+                "Connect AI in Settings to look up words and explain subtitles.");
         request.setRawHeader("Authorization", "Bearer " + key);
         key.fill(0);
     }

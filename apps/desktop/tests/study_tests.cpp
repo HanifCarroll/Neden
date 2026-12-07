@@ -917,6 +917,44 @@ private slots:
         QCOMPARE(attempts, 2);
     }
 
+    void connectionTestSavesOnlyAfterProviderAcceptsKey() {
+        QTemporaryDir directory;
+        ProfileStore store(directory.path());
+        AppSettings settings(store);
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        auto reply = QByteArray("HTTP/1.1 402 Payment Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                if (!socket->readAll().contains("POST /chat/completions")) return;
+                socket->write(reply);
+                socket->disconnectFromHost();
+            });
+            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+        });
+        int writes = 0;
+        auto candidate = QString("http://127.0.0.1:%1").arg(server.serverPort());
+        settings.setCredentialWriter([&](const QString &endpoint, QByteArray key, AppSettings::CredentialCompletion done) {
+            QCOMPARE(endpoint, candidate);
+            QCOMPARE(key, QByteArray("synthetic-test-key"));
+            ++writes;
+            done("Key saved securely in the system credential store.");
+        });
+        settings.testAiConnection(candidate, "fixture", "synthetic-test-key", false);
+        QTRY_VERIFY(settings.message().contains("Add credit"));
+        QCOMPARE(writes, 0);
+        QVERIFY(settings.endpoint() != candidate);
+        const auto body = QByteArray(R"({"choices":[{"message":{"content":"OK"}}]})");
+        reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
+            QByteArray::number(body.size()) + "\r\n\r\n" + body;
+        settings.testAiConnection(candidate, "fixture", "synthetic-test-key", false);
+        QTRY_COMPARE(writes, 1);
+        QCOMPARE(settings.endpoint(), candidate);
+        QCOMPARE(settings.model(), QString("fixture"));
+        QVERIFY(!QJsonDocument(store.snapshot()).toJson().contains("synthetic-test-key"));
+    }
+
     void optedInFallbackWaitsAndUsesOnlyOneAlternateAttempt() {
         QTemporaryDir directory;
         QTcpServer primary;
