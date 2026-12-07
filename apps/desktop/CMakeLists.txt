@@ -93,7 +93,7 @@ target_link_libraries(hosted_service_check PRIVATE neden_word_boundaries Qt6::Qm
 qt_add_executable(conversation_tests tests/conversation_tests.cpp study/conversation.cpp study/conversation.h study/gloss_parts.cpp)
 target_link_libraries(conversation_tests PRIVATE Qt6::Test)
 target_compile_definitions(conversation_tests PRIVATE
-    NEDEN_TURKISH_PROMPT_BASELINE="${CMAKE_CURRENT_SOURCE_DIR}/../api/test/turkish-prompt-baseline.json")
+    NEDEN_LANGUAGE_PROMPT_BASELINE="${CMAKE_CURRENT_SOURCE_DIR}/../api/test/language-prompt-baseline.json")
 add_test(NAME conversation_tests COMMAND conversation_tests)
 qt_add_executable(cue_tests tests/cue_tests.cpp subtitles/cues.cpp subtitles/cues.h)
 target_link_libraries(cue_tests PRIVATE Qt6::Test Qt6::Qml)

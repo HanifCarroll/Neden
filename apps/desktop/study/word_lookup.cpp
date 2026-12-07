@@ -423,6 +423,8 @@ void WordLookup::observe(QNetworkReply *networkReply) {
                 enriched.insert("partOfSpeech", quickCard.value("partOfSpeech"));
                 if (quickCard.contains("parts"))
                     enriched.insert("parts", quickCard.value("parts"));
+                if (quickCard.contains("reading"))
+                    enriched.insert("reading", quickCard.value("reading"));
                 line->cards.insert(selectedWord, enriched);
                 line->detailedWords.insert(selectedWord);
             }

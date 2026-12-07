@@ -8,14 +8,17 @@
 class ConversationTests : public QObject {
     Q_OBJECT
 private slots:
-    void preservesTurkishPromptBytes() {
-        QFile baseline(QStringLiteral(NEDEN_TURKISH_PROMPT_BASELINE));
+    void matchesSharedPromptHashes() {
+        QFile baseline(QStringLiteral(NEDEN_LANGUAGE_PROMPT_BASELINE));
         QVERIFY(baseline.open(QIODevice::ReadOnly));
         const auto expected = QJsonDocument::fromJson(baseline.readAll()).object();
-        for (const auto *name : {"explanation", "word", "wordLine"}) {
-            const auto prompt = LanguageProfile::prompt(QString::fromLatin1(name), "tr");
-            QCOMPARE(QCryptographicHash::hash(prompt.toUtf8(), QCryptographicHash::Sha256).toHex(),
-                     expected.value(name).toString().toLatin1());
+        for (const auto *id : {"generic", "tr", "no", "es", "fr", "de", "ja", "ko"}) {
+            const auto profile = expected.value(id).toObject();
+            for (const auto *name : {"explanation", "word", "wordLine"}) {
+                const auto prompt = LanguageProfile::prompt(QString::fromLatin1(name), QString::fromLatin1(id));
+                QCOMPARE(QCryptographicHash::hash(prompt.toUtf8(), QCryptographicHash::Sha256).toHex(),
+                         profile.value(name).toString().toLatin1());
+            }
         }
     }
     void resolvesLanguageAndValidatesExactSpelling() {

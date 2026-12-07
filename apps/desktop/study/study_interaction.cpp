@@ -72,7 +72,7 @@ StudyTarget StudyInteraction::capture(const QString &text, SubtitleRole role) co
     target.mediaPath = mediaPath;
     target.sourceLanguage = settings.sourceLanguage();
     auto profileTag = settings.sourceLanguageCode();
-    if (profileTag == "auto") {
+    if (profileTag == "auto" || role == SubtitleRole::Secondary) {
         profileTag = subtitleLanguage ? subtitleLanguage(role) : QString();
         if (profileTag.isEmpty())
             profileTag = QFileInfo(timeline.path(role)).completeBaseName().section('.', -1);

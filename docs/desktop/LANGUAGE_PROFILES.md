@@ -16,8 +16,8 @@ The `context.languageProfile` request field is optional. Requests from older
 clients preserve their original instructions when the field is absent. Unknown
 profile IDs use generic instructions.
 
-The C++ and Worker tests check the Turkish prompt hashes against the same
-baseline. Run the separate provider smoke evaluation from `apps/api`:
+The C++ and Worker tests check every rendered prompt against shared hashes.
+The Worker also checks Turkish against the original pre-profile hashes. Run the separate provider smoke evaluation from `apps/api`:
 
 ```sh
 bun --env-file /path/to/local-credential-file scripts/eval-language-profiles.ts

@@ -23,8 +23,13 @@ LearningSession::LearningSession(PlaybackEngine *playback, QObject *parent)
     connect(playbackEngine, &PlaybackEngine::primarySubtitleSelectionSettled, this,
             &LearningSession::publishMediaOpened, Qt::QueuedConnection);
     studyInteraction.setSubtitleLanguageReader([this](SubtitleRole role) -> QString {
-        const auto id = role == SubtitleRole::Primary ? nativePrimary : nativeSecondary;
-        if (id.isEmpty() || id == "no") return {};
+        auto id = role == SubtitleRole::Primary ? nativePrimary : nativeSecondary;
+        if (id.isEmpty() || id == "no") {
+            const auto path = subtitleTimeline.path(role);
+            if (path.isEmpty()) return {};
+            id = embeddedTrackPaths.key(path);
+        }
+        if (id.isEmpty()) return {};
         for (const auto &entry : playbackEngine->tracks()) {
             const auto track = entry.toMap();
             if (track.value("type") == "sub" && track.value("id").toString() == id)
