@@ -10,6 +10,7 @@ import { Separator } from "./ui/separator"
 interface Usage {
   canSubscribe: boolean
   subscribed: boolean
+  plan?: "trial" | "subscription" | "none"
   hasBillingAccount: boolean
   periodEnd: number | null
   cancelAtPeriodEnd: boolean
@@ -23,17 +24,18 @@ export default function Account({ apiUrl }: { apiUrl: string }) {
     createAuthClient({ baseURL: apiUrl, plugins: [oauthProviderClient()] })
   )
   const { data: session, isPending, error: sessionError } = client.useSession()
-  const [mode, setMode] = useState<FormMode>(() =>
-    typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).has("token")
-      ? "reset"
-      : "sign-in"
-  )
+  const [mode, setMode] = useState<FormMode>(() => {
+    if (typeof window === "undefined") return "sign-in"
+    const params = new URLSearchParams(window.location.search)
+    if (params.has("token")) return "reset"
+    return params.get("mode") === "register" ? "register" : "sign-in"
+  })
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
   const [usage, setUsage] = useState<Usage | null>(null)
   const [billingAvailable, setBillingAvailable] = useState(false)
-  const [sandbox, setSandbox] = useState(true)
+  const [sandbox, setSandbox] = useState<boolean | null>(null)
+  const [trial, setTrial] = useState<{ word: number; explanation: number } | null>(null)
 
   useEffect(() => {
     fetch(`${apiUrl}/v1/config`)
@@ -41,6 +43,8 @@ export default function Account({ apiUrl }: { apiUrl: string }) {
       .then((config) => {
         setBillingAvailable(config.billingAvailable === true)
         setSandbox(config.sandbox !== false)
+        if (config.trial && Number.isSafeInteger(config.trial.word) &&
+            Number.isSafeInteger(config.trial.explanation)) setTrial(config.trial)
       })
       .catch(() =>
         setMessage(
@@ -194,9 +198,16 @@ export default function Account({ apiUrl }: { apiUrl: string }) {
           {session ? "Your account" : title}
         </h1>
         <p className="text-muted-foreground">
-          The desktop player is free. An account is for the optional hosted AI
-          service.
+          The desktop player is free. A Neden Cloud account gives you AI
+          lookups and explanations without an API key.
         </p>
+        {!session && trial && !sandbox && (
+          <p className="text-muted-foreground">
+            Try {trial.word} word lookups and {trial.explanation} explanations
+            free. No card required. Neden Cloud is $10/month if you choose to
+            subscribe.
+          </p>
+        )}
       </div>
       {(message || sessionError) && (
         <Alert role="status">
@@ -228,11 +239,17 @@ export default function Account({ apiUrl }: { apiUrl: string }) {
           </div>
           <Separator />
           <div className="flex flex-col gap-4">
-            <h2 className="text-xl font-semibold">Hosted AI</h2>
+            <h2 className="text-xl font-semibold">Neden Cloud</h2>
+            {usage?.plan === "trial" && (
+              <>
+                <p className="font-medium">Free trial</p>
+                <p>{Math.max(0, usage.words.limit - usage.words.used)} word lookups left</p>
+                <p>{Math.max(0, usage.explanations.limit - usage.explanations.used)} explanations and follow-ups left</p>
+              </>
+            )}
             {!billingAvailable && usage?.canSubscribe && (
               <p className="text-muted-foreground">
-                The hosted service is being tested. Subscriptions are not open
-                yet.
+                Subscriptions are temporarily unavailable.
               </p>
             )}
             {sandbox && usage && !usage.canSubscribe && (
@@ -270,7 +287,7 @@ export default function Account({ apiUrl }: { apiUrl: string }) {
                     disabled={busy}
                     onClick={() => openBilling("checkout")}
                   >
-                    {sandbox ? "Try sandbox checkout" : "Subscribe"}
+                    {sandbox ? "Try sandbox checkout" : "Subscribe for $10/month"}
                   </Button>
                 </>
               )
@@ -295,7 +312,8 @@ export default function Account({ apiUrl }: { apiUrl: string }) {
                 <p className="text-sm text-muted-foreground">
                   This cancels your subscription immediately and removes your
                   account and usage records. Your local videos and flashcards
-                  stay on your device. Stripe retains billing records.
+                  stay on your device. Stripe retains billing records. A
+                  protected email fingerprint prevents repeat trials.
                 </p>
                 <Field>
                   <FieldLabel htmlFor="delete-password">

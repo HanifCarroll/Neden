@@ -17,8 +17,8 @@ import SiteLayout from "../layouts/SiteLayout.astro"
       This website uses PostHog (proxied through <code>/_m</code> on this
       domain) and cookieless Cloudflare Web Analytics to measure page views,
       referring domains, and download link clicks. PostHog also records session
-      replays by default (with no consent banner) with all form inputs and
-      password fields masked. PostHog does not track you across other sites and
+      replays on public marketing pages with form inputs and password fields
+      masked. The account page does not run PostHog. PostHog does not track you across other sites and
       respects Do Not Track and Global Privacy Control. See{" "}
       <a href="https://posthog.com/privacy">PostHog’s privacy policy</a>.
     </p>
@@ -32,7 +32,7 @@ import SiteLayout from "../layouts/SiteLayout.astro"
     </p>
     {import.meta.env.PUBLIC_API_URL && (
       <>
-        <h2>Optional Neden accounts — test environment</h2>
+        <h2>Neden Cloud accounts</h2>
         <p>
           Account sign-in uses Better Auth on Cloudflare. We store your name,
           email, password hash, verification status, and session records.
@@ -42,13 +42,14 @@ import SiteLayout from "../layouts/SiteLayout.astro"
           repeated sign-in attempts.
         </p>
         <p>
-          Hosted AI and subscriptions are not open yet. The planned service
-          sends selected subtitle text and conversation context to DeepSeek.
+          When you use Neden Cloud, Cloudflare forwards relevant subtitle text
+          and conversation context to DeepSeek to answer your request.
           Videos and local flashcards stay on your computer. Our service does
           not store prompt or response text; the AI provider has its own data
           handling practices. Usage records contain request identifiers,
           allowance counts, and token counts. Old usage records are pruned after
-          100 days.
+          100 days. We keep trial totals while your account is open so a trial
+          retains its remaining allowance over time.
         </p>
         <p>
           Stripe handles payment details separately. Neden keeps a billing
@@ -56,8 +57,9 @@ import SiteLayout from "../layouts/SiteLayout.astro"
           cancels any subscription and removes sign-in and usage records. A
           minimal deletion marker and billing event identifiers remain to
           prevent delayed billing updates from restoring access; Stripe retains
-          its own billing records. You can delete your account from the account
-          page.
+          its own billing records. We keep a protected fingerprint of an email
+          that has claimed a free trial to prevent repeat trials. You can
+          delete your account from the account page.
         </p>
       </>
     )}

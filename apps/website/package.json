@@ -15,6 +15,7 @@
     "format": "prettier --write \"**/*.{ts,tsx,astro}\"",
     "typecheck": "astro check",
     "deploy": "bun run build && wrangler deploy",
+    "build:production": "PUBLIC_API_URL=https://neden-api.hanifcarroll.com bun run build",
     "build:staging": "PUBLIC_API_URL=https://neden-api-staging.hanifcarroll.com bun run build",
     "test": "bun test --timeout 10000"
   },

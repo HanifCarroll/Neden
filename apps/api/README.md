@@ -1,8 +1,8 @@
 # Optional hosted Neden service
 
-Experimental Cloudflare Worker for Better Auth accounts, Stripe subscriptions,
+Cloudflare Worker for Better Auth accounts, Stripe subscriptions,
 and metered DeepSeek requests. The desktop player remains free and independent.
-**This is an invitation-only staging preview, not a launched subscription service.**
+Staging remains invitation-only. See the [launch runbook](../../docs/hosted/LAUNCH.md) for production.
 
 ## Current coverage
 
@@ -116,7 +116,12 @@ whether checkout is available. `/api/auth/*` is handled by Better Auth.
 Authenticated routes:
 
 - `GET /v1/account`: subscription and allowance counts, plus billing-account presence.
-- `POST /v1/billing/checkout`: sandbox subscription Checkout URL.
+  `plan` is `trial`, `subscription`, or `none`. `words` and `explanations` show
+  the current allowance. The separate `trial` object holds both trial counters
+  when the account is eligible, including while subscribed. A completed trial
+  returns `429 trial_exhausted` for the exhausted bucket. Trial traffic at the
+  daily trial cap receives `503 trial_paused`.
+- `POST /v1/billing/checkout`: subscription Checkout URL for the current environment.
 - `POST /v1/billing/portal`: customer Portal URL, including when payment is overdue.
 - `POST /v1/study`: `operation` is `word`, `explain`, or `followup`, with bounded
   subtitle context; follow-ups include completed history. Every request supplies a

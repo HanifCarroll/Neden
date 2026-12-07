@@ -252,9 +252,9 @@ describe("atomic allowance", () => {
       explanationLimit: 100,
     });
     expect((await stub.summary()).subscribed).toBe(false);
-    expect(await stub.reserve(crypto.randomUUID(), "word")).toMatchObject({
+    expect(await stub.reserve(crypto.randomUUID(), "word", true)).toMatchObject({
       ok: false,
-      code: "subscription_required",
+      code: "account_deleted",
     });
   });
   it("requires a subscription", async () => {
@@ -348,7 +348,7 @@ describe("line word streaming relay", () => {
   afterEach(() => vi.restoreAllMocks());
   it("returns SSE and records the streamed token usage once", async () => {
     const finish = vi.fn().mockResolvedValue({});
-    const usage = {reserve: vi.fn().mockResolvedValue({ok: true}), finish, globalBudget: vi.fn().mockResolvedValue(true)};
+    const usage = {reserve: vi.fn().mockResolvedValue({ok: true}), finish, reserveGlobalBudget: vi.fn().mockResolvedValue("available")};
     const testEnv = {...bindings, AI_ENABLED: "true", DEEPSEEK_API_KEY: "test-key",
       ACCOUNT_USAGE: {idFromName: (name: string) => name, get: () => usage}} as unknown as Env;
     const content = JSON.stringify({entries: [{word: "Hola", partOfSpeech: "interjection", meaning: "hello"}]});

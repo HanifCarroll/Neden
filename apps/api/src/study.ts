@@ -2,12 +2,14 @@ import type { Env } from "./environment";
 import { ServiceError, studyRequest } from "./contracts";
 import { boundedJson, boundedText } from "./http";
 import { callProvider, tokenUsage } from "./provider";
+import { trialAvailable } from "./trial";
 
 export async function study(
   request: Request,
   env: Env,
   accountId: string,
   ctx: { waitUntil(promise: Promise<unknown>): void },
+  email?: string,
 ) {
   const parsed = studyRequest.safeParse(await boundedJson(request));
   if (!parsed.success)
@@ -30,19 +32,35 @@ export async function study(
       "Hosted AI is temporarily unavailable.",
     );
   const usage = env.ACCOUNT_USAGE.get(env.ACCOUNT_USAGE.idFromName(accountId));
-  const reserved = await usage.reserve(requestId, parsed.data.operation);
+  let reserved = await usage.reserve(requestId, parsed.data.operation);
+  if (
+    !reserved.ok && reserved.code === "subscription_required" && email &&
+    await trialAvailable(env, { id: accountId, email }, true)
+  ) reserved = await usage.reserve(requestId, parsed.data.operation, true);
   if (!reserved.ok)
     throw new ServiceError(reserved.status, reserved.code, reserved.message);
   const global = env.ACCOUNT_USAGE.get(
     env.ACCOUNT_USAGE.idFromName("__global_budget"),
   );
-  if (!(await global.globalBudget())) {
+  const capacity = await global.reserveGlobalBudget(reserved.trial);
+  if (capacity === "daily_capacity" || capacity === "trial_paused") {
     await usage.finish(requestId, null, null, true);
-    throw new ServiceError(
-      503,
-      "daily_capacity",
-      "Hosted AI has reached its daily capacity. Please try tomorrow.",
-    );
+    const message = capacity === "trial_paused"
+      ? "Free trials have reached today's capacity. Please try tomorrow."
+      : "Hosted AI has reached its daily capacity. Please try tomorrow.";
+    throw new ServiceError(503, capacity, message);
+  }
+  if (capacity === "alert" && env.EMAIL && env.EMAIL_FROM && env.ALERT_EMAIL) {
+    const text = "Neden Cloud reached its daily AI usage alert threshold.";
+    ctx.waitUntil(env.EMAIL.send({
+      from: { email: env.EMAIL_FROM, name: "Neden" },
+      to: env.ALERT_EMAIL,
+      subject: "Neden Cloud daily usage alert",
+      text,
+      html: "<p>" + text + "</p>",
+    }).catch(() => {
+      console.error(JSON.stringify({ event: "daily_usage_alert_failed" }));
+    }));
   }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 90000);
