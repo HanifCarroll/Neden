@@ -1,5 +1,5 @@
 #include "explanation_response.h"
-#include "gloss_parts.h"
+#include "language_profile.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -140,7 +140,7 @@ struct BreakdownEntry {
     bool rejectedParts;
 };
 
-QList<BreakdownEntry> readBreakdown(const QJsonArray &breakdown) {
+QList<BreakdownEntry> readBreakdown(const QJsonArray &breakdown, const QString &profile) {
     QList<BreakdownEntry> entries;
     for (const auto &value : breakdown) {
         const auto entry = value.toObject();
@@ -151,11 +151,15 @@ QList<BreakdownEntry> readBreakdown(const QJsonArray &breakdown) {
             containsWord = containsWord || QChar::isLetterOrNumber(character);
         if (!containsWord || text.isEmpty())
             continue;
-        const auto note = entry.value("note").toString().simplified();
+        auto note = entry.value("note").toString().simplified();
+        if (note.size() > 240) note.clear();
+        const auto reading = LanguageProfile::reading(profile, entry.value("reading"));
+        if (!reading.isEmpty()) note = note.isEmpty() ? reading : reading + " · " + note;
         const auto rawParts = entry.value("parts");
-        const auto parts = GlossParts::displayed(word, rawParts);
-        entries.append({word, text, note.size() <= 240 ? note : QString(), parts,
-                        !rawParts.toArray().isEmpty() && parts.isEmpty()});
+        const auto parts = LanguageProfile::displayed(profile, word, rawParts);
+        entries.append({word, text, note, parts,
+                        !rawParts.toArray().isEmpty() && parts.isEmpty() &&
+                            !LanguageProfile::profile(profile).value("kinds").toArray().isEmpty()});
     }
     return entries;
 }
@@ -167,9 +171,9 @@ QJsonArray breakdownItems(const QString &response) {
                                 : QJsonArray{};
 }
 
-QStringList rejectedGlossWords(const QString &response) {
+QStringList rejectedGlossWords(const QString &response, const QString &profile) {
     QStringList words;
-    for (const auto &entry : readBreakdown(breakdownItems(response))) {
+    for (const auto &entry : readBreakdown(breakdownItems(response), profile)) {
         if (!entry.rejectedParts || entry.word.size() > 100)
             continue;
         const auto spelling = GlossParts::letterSpan(entry.word);
@@ -179,10 +183,10 @@ QStringList rejectedGlossWords(const QString &response) {
     return words;
 }
 
-QVariantList breakdownEntries(const QString &response, const GlossRows &repaired) {
+QVariantList breakdownEntries(const QString &response, const GlossRows &repaired, const QString &profile) {
     QVariantList entries;
     bool needsRows = false;
-    for (const auto &entry : readBreakdown(breakdownItems(response))) {
+    for (const auto &entry : readBreakdown(breakdownItems(response), profile)) {
         const auto parts = entry.rejectedParts && entry.word.size() <= 100 && !repaired.isEmpty()
                                ? repaired.value(GlossParts::letterSpan(entry.word))
                                : entry.parts;
@@ -194,7 +198,7 @@ QVariantList breakdownEntries(const QString &response, const GlossRows &repaired
     return needsRows ? entries : QVariantList();
 }
 
-QString markdown(const QString &response, bool includeReferences) {
+QString markdown(const QString &response, bool includeReferences, const QString &profile) {
     const auto text = response.trimmed();
     if (!text.startsWith('{')) return response; // Legacy answers and Markdown follow-ups.
     const auto fields = availableFields(text.left(65536));
@@ -227,7 +231,7 @@ QString markdown(const QString &response, bool includeReferences) {
     }
     if (!breakdown.isEmpty()) {
         result += "### " + escapedMarkdown(fields.value("breakdownHeading").toString("Breakdown")) + "\n\n";
-        for (const auto &entry : readBreakdown(breakdown)) {
+        for (const auto &entry : readBreakdown(breakdown, profile)) {
             result += "- **" + escapedMarkdown(entry.word) + "** — " + escapedMarkdown(entry.text);
             if (!includeReferences && !entry.parts.isEmpty()) {
                 QStringList glosses;

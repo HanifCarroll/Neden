@@ -1,0 +1,18 @@
+{
+  "aliases": [
+    "norwegian",
+    "norwegian bokmål",
+    "norwegian nynorsk",
+    "nb",
+    "nn",
+    "nob",
+    "nor",
+    "nno"
+  ],
+  "guide": "Mark the definite suffix on nouns (bilen: bil + en) and split transparent compounds (sykehus: syke + hus). Explain verb-second order and verb particles when they affect the meaning. Keep a compound as one entry in the breakdown. Example: {\"word\":\"sykehus\",\"text\":\"hospital\",\"parts\":[[\"syke\",\"sick\",\"stem\"],[\"hus\",\"house\",\"stem\"]]}.",
+  "kinds": [
+    "stem",
+    "suffix"
+  ],
+  "reading": ""
+}

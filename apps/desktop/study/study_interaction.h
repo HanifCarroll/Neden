@@ -9,6 +9,7 @@ class StudyInteraction : public QObject {
 public:
     StudyInteraction(PlaybackEngine &playback, SubtitleTimeline &timeline, QObject *parent = nullptr)
         : QObject(parent), playback(playback), timeline(timeline) {}
+    void setSubtitleLanguageReader(std::function<QString(SubtitleRole)> reader) { subtitleLanguage = std::move(reader); }
     void setServices(StudyServices *value);
     void setMedia(const QString &value) { mediaPath = value; }
     QString selection() const { return selectedText; }
@@ -27,6 +28,7 @@ public:
     FlashcardSaveResult saveCard();
 
 private:
+    std::function<QString(SubtitleRole)> subtitleLanguage;
     StudyTarget capture(const QString &text, SubtitleRole role) const;
     void requestExplanation(const StudyTarget &target);
     PlaybackEngine &playback;

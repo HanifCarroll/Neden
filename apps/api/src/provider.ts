@@ -1,12 +1,13 @@
 import type { StudyRequest } from "./contracts";
 import { ServiceError } from "./contracts";
-import { wordLinePrompt, wordPrompt, explanationPrompt, legacyExplanationPrompt, translationPrompt } from "./prompts";
+import { legacyExplanationPrompt, translationPrompt } from "./prompts";
+import { profilePrompt } from "./language-profiles";
 import type { Env } from "./environment";
 
 export function providerBody(request: StudyRequest) {
   const wordLine = request.operation === "word" && request.wordFormat === "line";
   const aligned = request.operation === "explain" && request.explanationFormat === "aligned";
-  const {selection, ...surroundingContext} = request.operation === "translate" ? {} : request.context;
+  const {selection, languageProfile, ...surroundingContext} = request.operation === "translate" ? {} : request.context;
   const jsonResponse = request.operation === "word" || request.operation === "translate" || aligned;
   const streaming = wordLine || request.operation === "explain" || request.operation === "followup";
   const messages: { role: string; content: string }[] = [
@@ -16,8 +17,10 @@ export function providerBody(request: StudyRequest) {
         request.operation === "translate"
           ? translationPrompt
           : request.operation === "word"
-            ? wordLine ? wordLinePrompt : wordPrompt
-            : aligned ? explanationPrompt : legacyExplanationPrompt,
+            ? profilePrompt(wordLine ? "wordLine" : "word", languageProfile)
+            : aligned || (request.operation === "followup" && languageProfile)
+              ? profilePrompt("explanation", languageProfile)
+              : legacyExplanationPrompt,
     },
     {
       role: "user",

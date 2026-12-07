@@ -8,7 +8,7 @@ enum class SubtitleRole { Primary, Secondary };
 struct StudyTarget {
     QString mediaPath, selection, sourceCue, translation, sourceLanguage, explanationLanguage;
     // Frozen local history context; deliberately excluded from json() and AI requests.
-    QString historyCueText, historySecondaryText;
+    QString historyCueText, historySecondaryText, languageProfile;
     QStringList before, after, secondary;
     SubtitleRole role = SubtitleRole::Primary;
     int cueIndex = -1;
@@ -19,6 +19,7 @@ struct StudyTarget {
         target.role = value.value("selectedTrack").toString() == "secondary" ? SubtitleRole::Secondary
                                                                              : SubtitleRole::Primary;
         target.sourceCue = value.value("sourceCue").toString();
+        target.languageProfile = value.value("languageProfile").toString();
         target.sourceLanguage = value.value("sourceLanguage").toString();
         target.explanationLanguage = value.value("explanationLanguage").toString();
         target.cueIndex = value.value("cueIndex").toInt(-1);
@@ -34,7 +35,7 @@ struct StudyTarget {
         return target;
     }
     QJsonObject json() const {
-        return {{"selection", selection},
+        QJsonObject context{{"selection", selection},
                 {"sourceCue", sourceCue},
                 {"clickedSubtitle", sourceCue},
                 {"before", QJsonArray::fromStringList(before)},
@@ -46,5 +47,7 @@ struct StudyTarget {
                 {"cueIndex", cueIndex},
                 {"cueStartMs", startMs},
                 {"cueEndMs", endMs}};
+        if (!languageProfile.isEmpty()) context.insert("languageProfile", languageProfile);
+        return context;
     }
 };
