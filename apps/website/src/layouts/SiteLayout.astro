@@ -6,8 +6,8 @@ interface Props {
   noindex?: boolean
 }
 const {
-  title = "Neden — Free Dual-Subtitle Video Player for Language Learning",
-  description = "Free, open-source desktop video player for language learning. Watch local videos with dual subtitles, suffix breakdowns, and contextual AI explanations—with zero telemetry.",
+  title = "Neden — Free Dual-Subtitle Player for Language Learning",
+  description = "Free, open-source video player for language learning. Watch local videos with dual subtitles, suffix breakdowns, and AI explanations—zero telemetry.",
   noindex = false,
 } = Astro.props
 const canonical = new URL(Astro.url.pathname, Astro.site)
@@ -22,7 +22,7 @@ const cfBeaconToken = import.meta.env.PUBLIC_CF_BEACON_TOKEN
     <meta name="theme-color" content="#ffffff" />
     <title>{title}</title>
     <meta name="description" content={description} />
-    {noindex && <meta name="robots" content="noindex" />}
+    {noindex && <meta name="robots" content="noindex, follow" />}
     <link rel="canonical" href={canonical} />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <meta property="og:type" content="website" />
