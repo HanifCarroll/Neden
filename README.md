@@ -2,27 +2,43 @@
 
 A desktop video player for language learning. Watch your own videos with two subtitle tracks, look up words in context, and ask follow-up questions about the dialogue.
 
-Neden includes a standalone **Qt Quick desktop player** and a separate **IINA plugin**.
+Neden includes a standalone **Qt Quick desktop player** (`apps/desktop/`) and a separate **IINA plugin** (`apps/iina-plugin/`).
 
-Visit [neden.hanifcarroll.com](https://neden.hanifcarroll.com) for a walkthrough,
-screenshots, and current download availability. Legacy IINA update URLs redirect
-to this repository.
+Visit [neden.hanifcarroll.com](https://neden.hanifcarroll.com) for a walkthrough, screenshots, and current download availability. Legacy IINA update URLs redirect to this repository.
+
+<p>
+  <img src="apps/website/public/images/word.webp" alt="Neden desktop player showing dual subtitles and a contextual word card with stem-and-suffix glosses" width="49%" />
+  <img src="apps/website/public/images/explanation.webp" alt="Neden desktop player showing the AI explanation sidebar with word-by-word breakdown" width="49%" />
+</p>
 
 ## What it does
 
 - Play local videos with audio, picture, subtitle timing, queue, chapter, and seek-preview controls.
 - Display primary and secondary subtitles together, search the transcript, and replay individual lines.
-- Click a word for its meaning in context, word form, and other senses; explain a line with a translation and word-by-word breakdown.
-- Ask follow-up questions and save flashcards locally.
+- Click a word for its meaning in context, dictionary form, other senses, and language-aware stem-and-suffix glosses ([`shared/language-profiles/`](shared/language-profiles/) covers Turkish, Spanish, French, German, Japanese, Korean, Norwegian, and generic fallback).
+- Explain a line with a streaming translation and word-by-word breakdown, ask follow-up questions, and save flashcards locally.
+- Choose your AI connection with the guided **Connect AI** setup: optional **Neden Cloud** (free trial and subscription at `neden.hanifcarroll.com`), your own provider API key (DeepSeek, OpenAI, OpenRouter, or any OpenAI-compatible endpoint), or a local endpoint such as Ollama or LM Studio. Ordinary local playback does not require an AI account.
+- Extract embedded subtitle tracks, repair or resync subtitle files, translate subtitle tracks, and record opt-in word lookup history (`JSONL`).
 - Resume unfinished videos, browse playback history, and customize keyboard shortcuts.
 
-Bring your own media and subtitles. AI explanations require a configured provider or compatible local endpoint; provider charges may apply. Ordinary local playback does not require an AI account.
+Bring your own media and subtitles. AI explanations require a configured provider, Neden Cloud account, or compatible local endpoint; provider charges may apply.
 
 ## Project status
 
 The desktop player is under active development. **macOS is the primary tested platform.** Preview installers target macOS 13+ on Apple silicon, Windows 10 (1809)+ / 11 on x86-64 (new source builds require 1903+), and Ubuntu 24.04 on x86-64. Windows and Linux remain experimental: installer/startup checks and portable tests do not establish physical GPU, audio, or desktop-integration coverage. See [platform support](docs/desktop/PLATFORMS.md) and the [preview validation record](docs/desktop/releases/0.2.0-preview.1.md).
 
 Downloads, checksums, matching dependency sources, and validation records are published together on [GitHub Releases](https://github.com/HanifCarroll/Neden/releases). The macOS preview is ad-hoc signed and unnotarized; the Windows installer is unsigned. See the [installation guide](https://neden.hanifcarroll.com/installation/) and [dependency and distribution requirements](docs/desktop/DEPENDENCIES.md).
+
+## Where to start reading
+
+- **Desktop overview and module map:** Start with the [desktop guide](apps/desktop/README.md) and [desktop architecture](docs/desktop/ARCHITECTURE.md).
+- **Video playback and libmpv:** [`apps/desktop/playback/mpv_playback.h`](apps/desktop/playback/mpv_playback.h)
+- **Dual subtitles and transcript timeline:** [`apps/desktop/subtitles/subtitle_timeline.h`](apps/desktop/subtitles/subtitle_timeline.h)
+- **Word lookup, selections, and study flow:** [`apps/desktop/study/study_interaction.h`](apps/desktop/study/study_interaction.h)
+- **Stem-and-suffix word splits:** [`apps/desktop/study/gloss_parts.cpp`](apps/desktop/study/gloss_parts.cpp) and [`shared/language-profiles/`](shared/language-profiles/)
+- **Desktop UI entry point:** [`apps/desktop/ui/Main.qml`](apps/desktop/ui/Main.qml)
+- **Hosted API (Neden Cloud):** [`apps/api/src/`](apps/api/src/) and [`apps/api/README.md`](apps/api/README.md)
+- **IINA plugin:** [`apps/iina-plugin/README.md`](apps/iina-plugin/README.md) and [`docs/iina-plugin/SPEC.md`](docs/iina-plugin/SPEC.md)
 
 ## Build the desktop player on macOS
 
@@ -71,7 +87,7 @@ This checks the plugin and builds an installable `.iinaplgz` in ignored `dist/`.
 
 ## Data and services
 
-Playback history, subtitle associations, settings, and study cards are stored locally. Desktop credentials use QtKeychain with plaintext fallback disabled. AI requests send the selected dialogue and configured context to the chosen provider; subtitle downloads and dictionary navigation contact their respective services. Use synthetic media and mock endpoints for tests. See [security and privacy](SECURITY.md) before sharing logs or profiles.
+Playback history, subtitle associations, settings, and study cards stay local. Desktop credentials use QtKeychain with plaintext fallback disabled. AI requests send the selected dialogue and configured context to the chosen provider or Neden Cloud; subtitle downloads and dictionary navigation contact their respective services. Use synthetic media and mock endpoints for tests. See [security and privacy](SECURITY.md) before sharing logs or profiles.
 
 The legacy desktop bundle identifier and macOS application-support directory (`Neden Qt Lab`) remain stable for existing installations. They do not depend on the maintainer's account, home directory, signing certificate, or credentials.
 
@@ -79,11 +95,11 @@ The legacy desktop bundle identifier and macOS application-support directory (`N
 
 | Directory | Purpose |
 | --- | --- |
-| `apps/desktop/` | C++ application modules, QML interface, native platform adapters, and tests |
-| `apps/iina-plugin/` | TypeScript IINA integration, web UI, Swift transport helper, and tests |
-| `apps/website/` | Astro product website, shared design styles, and verified download links |
-| `apps/api/` | Experimental Better Auth, billing, and hosted AI service ([setup and limits](apps/api/README.md)) |
-| `shared/` | Fonts, icons, branding, and their license notices |
+| [`apps/desktop/`](apps/desktop/README.md) | C++17 / Qt Quick desktop player, native platform adapters, and tests |
+| [`apps/iina-plugin/`](apps/iina-plugin/README.md) | TypeScript IINA integration, web UI, Swift transport helper, and tests |
+| [`apps/website/`](apps/website/README.md) | Astro product website, shared design styles, and verified download links |
+| [`apps/api/`](apps/api/README.md) | Neden Cloud Cloudflare Worker (Better Auth, Stripe billing, metered DeepSeek study endpoints, Durable Object quotas) |
+| [`shared/`](shared/language-profiles/) | Shared language profiles (`language-profiles/`), fonts, icons, and branding assets |
 | `scripts/` | Builds, packaging, runtime checks, and validation |
 | `docs/` | Architecture, behavior contracts, setup, and platform limitations |
 
@@ -91,4 +107,4 @@ Start with [development conventions](docs/development.md), [desktop architecture
 
 ## License
 
-Neden's source is [MIT licensed](LICENSE). Fonts, icons, Qt, QtKeychain, libmpv, and other dependencies retain their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). No video library or commercial subtitle collection is included in the current source tree. Neden is an independent project and is not affiliated with IINA or the configured service providers.
+Neden's source is [MIT licensed](LICENSE). Fonts, icons, Qt, QtKeychain, libmpv, and other dependencies retain their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Preview screenshot imagery retains its original ownership (see [sample media notices](docs/website/sample-media/README.md)). No video library or commercial subtitle collection is included in the current source tree. Neden is an independent project and is not affiliated with IINA or the configured service providers.
