@@ -9,6 +9,7 @@
     <key>CFBundleShortVersionString</key><string>${PROJECT_VERSION}</string>
     <key>CFBundleVersion</key><string>${PROJECT_VERSION}</string>
     <key>CFBundleIconFile</key><string>Neden</string>
+    <key>CFBundleIconName</key><string>Neden</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>CFBundleDocumentTypes</key><array><dict>
