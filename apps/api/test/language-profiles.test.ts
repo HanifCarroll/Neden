@@ -16,7 +16,7 @@ describe("language profiles", () => {
 
   it("keeps all desktop and Worker prompt variants in agreement", async () => {
     for (const [profile, hashes] of Object.entries(profiles)) {
-      for (const name of ["word", "wordLine", "explanation"] as const) {
+      for (const name of ["word", "wordLine", "explanation", "followup"] as const) {
         const prompt = profilePrompt(name, profile);
         const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(prompt));
         const actual = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");

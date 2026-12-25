@@ -83,14 +83,14 @@ add_test(NAME session_property_tests COMMAND session_property_tests)
 set_tests_properties(subtitle_property_tests stream_property_tests profile_property_tests session_property_tests
     PROPERTIES LABELS property TIMEOUT 120)
 
-qt_add_executable(hosted_account_tests tests/hosted_account_tests.cpp account/hosted_account.cpp account/hosted_account.h study/ai_client.cpp study/conversation.cpp)
+qt_add_executable(hosted_account_tests tests/hosted_account_tests.cpp account/hosted_account.cpp account/hosted_account.h study/ai_client.cpp study/conversation.cpp study/explanation_response.cpp study/gloss_parts.cpp)
 target_link_libraries(hosted_account_tests PRIVATE Qt6::Test Qt6::Qml Qt6::Network)
 add_test(NAME hosted_account_tests COMMAND hosted_account_tests)
 # Run manually against staging with an output path for the browser authorization link.
 qt_add_executable(hosted_service_check EXCLUDE_FROM_ALL tests/hosted_service_check.cpp ${NEDEN_STUDY_SOURCES} subtitles/cues.cpp)
 target_link_libraries(hosted_service_check PRIVATE neden_word_boundaries Qt6::Qml Qt6::Network)
 
-qt_add_executable(conversation_tests tests/conversation_tests.cpp study/conversation.cpp study/conversation.h study/gloss_parts.cpp)
+qt_add_executable(conversation_tests tests/conversation_tests.cpp study/conversation.cpp study/conversation.h study/explanation_response.cpp study/gloss_parts.cpp)
 target_link_libraries(conversation_tests PRIVATE Qt6::Test)
 target_compile_definitions(conversation_tests PRIVATE
     NEDEN_LANGUAGE_PROMPT_BASELINE="${CMAKE_CURRENT_SOURCE_DIR}/../api/test/language-prompt-baseline.json")
@@ -124,7 +124,7 @@ target_link_libraries(support_tests PRIVATE Qt6::Test Qt6::Gui Qt6::Network Qt6:
 add_test(NAME support_tests COMMAND support_tests)
 qt_add_executable(subtitle_catalog_check EXCLUDE_FROM_ALL tests/subtitle_catalog_check.cpp
     subtitles/subtitle_catalog.cpp subtitles/subtitle_catalog.h subtitles/cues.cpp
-    study/ai_client.cpp study/conversation.cpp app/language_catalog.cpp account/hosted_account.cpp account/hosted_account.h)
+    study/ai_client.cpp study/conversation.cpp study/explanation_response.cpp study/gloss_parts.cpp app/language_catalog.cpp account/hosted_account.cpp account/hosted_account.h)
 target_link_libraries(subtitle_catalog_check PRIVATE Qt6::Qml Qt6::Network)
 qt_add_executable(subtitle_processing_check EXCLUDE_FROM_ALL tests/subtitle_processing_check.cpp ${NEDEN_STUDY_SOURCES} subtitles/cues.cpp subtitles/subtitle_timeline.cpp)
 target_link_libraries(subtitle_processing_check PRIVATE neden_word_boundaries Qt6::Qml Qt6::Network)

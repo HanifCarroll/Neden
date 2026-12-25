@@ -127,6 +127,49 @@ describe("request boundary", () => {
     expect(system).toContain("Name a differing dictionary form after the meaning unless parts show it");
     expect(system).toContain("fui → ir or ser");
   });
+  it("uses a dedicated Markdown prompt and converts aligned JSON history on follow-ups", () => {
+    const alignedJson = JSON.stringify({
+      translationHeading: "Translation",
+      breakdownHeading: "Breakdown",
+      translation: "You just get used to it.",
+      breakdown: [
+        { word: "Ona", text: "to it", parts: [["O", "it", "stem"], ["n", "link", "link"], ["a", "to", "suffix"]] },
+        { word: "alış", text: "get used", parts: [], note: "Imperative of alışmak." },
+      ],
+      alignment: [{ text: "get", source: ["alış"] }],
+    });
+    for (const languageProfile of ["tr", undefined]) {
+      const request = studyRequest.parse({
+        operation: "followup",
+        context: { ...context, selection: "Ona sen alış.", sourceCue: "Ona sen alış.", ...(languageProfile ? { languageProfile } : {}) },
+        history: [{ question: "", answer: alignedJson }],
+        question: "What does the -ış in alış mean?",
+      });
+      const body = providerBody(request);
+      expect(body.response_format).toBeUndefined();
+      expect(body.stream).toBe(true);
+      expect(body.messages[0].content).toContain("ordinary Markdown");
+      expect(body.messages[0].content).toContain("Never return JSON");
+      expect(body.messages[0].content).not.toContain("Return JSON with fields in this order");
+      const sent = JSON.parse(body.messages[1].content);
+      expect(sent.selection).toBe("Ona sen alış.");
+      expect(sent.context.sourceCue).toBe("Ona sen alış.");
+      const assistant = body.messages[2].content;
+      expect(assistant.trimStart().startsWith("{")).toBe(false);
+      expect(assistant).toContain("### Translation");
+      expect(assistant).toContain("You just get used to it.");
+      expect(assistant).toContain("- **Ona** — to it — O (it); n (link); a (to)");
+      expect(assistant).toContain("Imperative of alışmak.");
+      expect(body.messages[3]).toEqual({ role: "user", content: "What does the -ış in alış mean?" });
+    }
+    const markdownFollowup = studyRequest.parse({
+      operation: "followup",
+      context: { ...context, selection: "Ona sen alış.", languageProfile: "tr" },
+      history: [{ question: "", answer: "### Translation\n\nGet used to it." }],
+      question: "Why sen?",
+    });
+    expect(providerBody(markdownFollowup).messages[2].content).toBe("### Translation\n\nGet used to it.");
+  });
   it("keeps a highlighted fragment separate from the full subtitle for aligned explanations", () => {
     const selection = "manyak mısın be adam dedi";
     const sourceCue = "Biraz delirdin mi sen acaba, salak mısın sen dedi, manyak mısın be adam dedi.";

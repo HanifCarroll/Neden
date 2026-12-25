@@ -4,6 +4,80 @@ import { legacyExplanationPrompt, translationPrompt } from "./prompts";
 import { profilePrompt } from "./language-profiles";
 import type { Env } from "./environment";
 
+function formatGlossPart(part: unknown): string | null {
+  if (Array.isArray(part)) {
+    const text = typeof part[0] === "string" ? part[0].trim() : "";
+    const meaning = typeof part[1] === "string" ? part[1].trim() : "";
+    return text && meaning ? `${text} (${meaning})` : null;
+  }
+  if (part && typeof part === "object") {
+    const entry = part as { text?: unknown; meaning?: unknown };
+    const text = typeof entry.text === "string" ? entry.text.trim() : "";
+    const meaning = typeof entry.meaning === "string" ? entry.meaning.trim() : "";
+    return text && meaning ? `${text} (${meaning})` : null;
+  }
+  return null;
+}
+
+export function formatHistoryAnswer(answer: string): string {
+  const trimmed = answer.trim();
+  if (!trimmed.startsWith("{")) return answer;
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      translationHeading?: unknown;
+      breakdownHeading?: unknown;
+      translation?: unknown;
+      breakdown?: unknown;
+    };
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return answer;
+    const sections: string[] = [];
+    if (typeof parsed.translation === "string" && parsed.translation.trim()) {
+      const heading =
+        typeof parsed.translationHeading === "string" && parsed.translationHeading.trim()
+          ? parsed.translationHeading.trim()
+          : "Translation";
+      sections.push(`### ${heading}\n\n${parsed.translation.trim()}`);
+    }
+    if (Array.isArray(parsed.breakdown) && parsed.breakdown.length > 0) {
+      const lines: string[] = [];
+      for (const item of parsed.breakdown) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+        const entry = item as {
+          word?: unknown;
+          text?: unknown;
+          parts?: unknown;
+          reading?: unknown;
+          note?: unknown;
+        };
+        const word = typeof entry.word === "string" ? entry.word.trim() : "";
+        const text = typeof entry.text === "string" ? entry.text.trim() : "";
+        if (!word || !text) continue;
+        let line = `- **${word}** — ${text}`;
+        if (Array.isArray(entry.parts)) {
+          const glosses = entry.parts.map(formatGlossPart).filter((value): value is string => value !== null);
+          if (glosses.length > 0) line += ` — ${glosses.join("; ")}`;
+        }
+        const extras = [
+          typeof entry.reading === "string" ? entry.reading.trim() : "",
+          typeof entry.note === "string" ? entry.note.trim() : "",
+        ].filter(Boolean);
+        if (extras.length > 0) line += ` — ${extras.join(" · ")}`;
+        lines.push(line);
+      }
+      if (lines.length > 0) {
+        const heading =
+          typeof parsed.breakdownHeading === "string" && parsed.breakdownHeading.trim()
+            ? parsed.breakdownHeading.trim()
+            : "Breakdown";
+        sections.push(`### ${heading}\n\n${lines.join("\n")}`);
+      }
+    }
+    return sections.length > 0 ? sections.join("\n\n") : answer;
+  } catch {
+    return answer;
+  }
+}
+
 export function providerBody(request: StudyRequest) {
   const wordLine = request.operation === "word" && request.wordFormat === "line";
   const aligned = request.operation === "explain" && request.explanationFormat === "aligned";
@@ -19,9 +93,11 @@ export function providerBody(request: StudyRequest) {
           ? translationPrompt
           : request.operation === "word"
             ? profilePrompt(wordLine ? "wordLine" : "word", languageProfile)
-            : aligned || (request.operation === "followup" && languageProfile)
-              ? profilePrompt("explanation", languageProfile)
-              : legacyExplanationPrompt,
+            : request.operation === "followup"
+              ? profilePrompt("followup", languageProfile)
+              : aligned
+                ? profilePrompt("explanation", languageProfile)
+                : legacyExplanationPrompt,
     },
     {
       role: "user",
@@ -30,7 +106,7 @@ export function providerBody(request: StudyRequest) {
           ? request
           : request.operation === "word"
             ? { ...evidence, word: request.word, ...(wordLine ? { words: request.words } : {}) }
-            : aligned ? { selection, context: surroundingContext } : evidence,
+            : aligned || request.operation === "followup" ? { selection, context: surroundingContext } : evidence,
       ),
     },
   ];
@@ -38,7 +114,7 @@ export function providerBody(request: StudyRequest) {
     for (const turn of request.history) {
       if (turn.question)
         messages.push({ role: "user", content: turn.question });
-      messages.push({ role: "assistant", content: turn.answer });
+      messages.push({ role: "assistant", content: formatHistoryAnswer(turn.answer) });
     }
     messages.push({ role: "user", content: request.question });
   }
