@@ -22,7 +22,9 @@
 #include <QColorSpace>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#ifndef Q_OS_MACOS
 #include <QIcon>
+#endif
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -104,7 +106,11 @@ int main(int argc, char **argv) {
     application.setApplicationName("Neden");
     application.setApplicationVersion(QStringLiteral(NEDEN_VERSION));
     application.setApplicationDisplayName("Neden");
+#ifndef Q_OS_MACOS
+    // Let the macOS bundle icon (Assets.car / Neden.icns) drive the Dock icon
+    // so launching and running states match through IconServices.
     application.setWindowIcon(QIcon(":/branding/neden.png"));
+#endif
     QQuickStyle::setStyle("Basic");
     for (const auto &fontWeight : {"Regular", "Medium", "SemiBold"}) {
         QFontDatabase::addApplicationFont(QString(":/fonts/Inter-%1.otf").arg(fontWeight));
