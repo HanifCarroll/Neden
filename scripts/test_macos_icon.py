@@ -17,6 +17,70 @@ INFO_PLIST_IN = MACOS_DIR / "Info.plist.in"
 CMAKE_PATH = ROOT / "apps/desktop/CMakeLists.txt"
 MAIN_CPP = ROOT / "apps/desktop/app/main.cpp"
 
+_IF_DIRECTIVE = re.compile(r"^\s*#\s*(if|ifdef|ifndef)\b(.*)$")
+_ELIF_DIRECTIVE = re.compile(r"^\s*#\s*elif\b(.*)$")
+_ELSE_DIRECTIVE = re.compile(r"^\s*#\s*else\b")
+_ENDIF_DIRECTIVE = re.compile(r"^\s*#\s*endif\b")
+_NOT_MACOS_EXPR = re.compile(r"!\s*defined\s*\(?\s*Q_OS_MACOS\s*\)?")
+
+
+def _excludes_macos(kind: str, expr: str) -> bool:
+    expr = expr.strip()
+    if kind == "ifndef":
+        return expr.split()[0] == "Q_OS_MACOS" if expr else False
+    if kind == "if":
+        return bool(_NOT_MACOS_EXPR.fullmatch(expr))
+    return False
+
+
+def _is_macos_only(kind: str, expr: str) -> bool:
+    expr = expr.strip()
+    if kind == "ifdef":
+        return expr.split()[0] == "Q_OS_MACOS" if expr else False
+    if kind == "if":
+        return bool(re.fullmatch(r"defined\s*\(?\s*Q_OS_MACOS\s*\)?", expr))
+    return False
+
+
+def verify_set_window_icon_excludes_macos(source: str) -> None:
+    """Assert every setWindowIcon() call is guarded out on macOS without spanning directives."""
+    # Each stack frame records (excludes_macos_in_current_branch, opening_was_macos_only)
+    stack: list[tuple[bool, bool]] = []
+    calls_found = 0
+    for line_no, line in enumerate(source.splitlines(), start=1):
+        code = line.split("//", 1)[0]
+        if m := _IF_DIRECTIVE.match(code):
+            kind, expr = m.group(1), m.group(2)
+            stack.append((_excludes_macos(kind, expr), _is_macos_only(kind, expr)))
+            continue
+        if m := _ELIF_DIRECTIVE.match(code):
+            if not stack:
+                raise AssertionError(f"Unmatched #elif at line {line_no}")
+            _, was_macos_only = stack.pop()
+            stack.append((_excludes_macos("if", m.group(1)), was_macos_only))
+            continue
+        if _ELSE_DIRECTIVE.match(code):
+            if not stack:
+                raise AssertionError(f"Unmatched #else at line {line_no}")
+            _, was_macos_only = stack.pop()
+            stack.append((was_macos_only, False))
+            continue
+        if _ENDIF_DIRECTIVE.match(code):
+            if not stack:
+                raise AssertionError(f"Unmatched #endif at line {line_no}")
+            stack.pop()
+            continue
+
+        if "setWindowIcon(" in code:
+            calls_found += 1
+            if not any(excludes for excludes, _ in stack):
+                raise AssertionError(
+                    f"setWindowIcon() at line {line_no} is not enclosed in an active #ifndef Q_OS_MACOS guard"
+                )
+
+    if calls_found == 0:
+        raise AssertionError("Expected a non-macOS setWindowIcon() call in main.cpp")
+
 
 class MacosIconTests(unittest.TestCase):
     def test_bundle_metadata_declares_icns_and_asset_catalog(self):
@@ -32,19 +96,47 @@ class MacosIconTests(unittest.TestCase):
         self.assertTrue(CAR_PATH.is_file() and CAR_PATH.stat().st_size > 0)
 
         cmake = CMAKE_PATH.read_text()
-        self.assertIn("macos/Neden.icns macos/Assets.car", cmake)
+        self.assertIn("target_sources(NedenQt PRIVATE macos/Neden.icns macos/Assets.car)", cmake)
+        self.assertIn(
+            "set_source_files_properties(macos/Neden.icns macos/Assets.car PROPERTIES MACOSX_PACKAGE_LOCATION Resources)",
+            cmake,
+        )
 
     def test_macos_does_not_override_dock_icon_at_runtime(self):
-        source = MAIN_CPP.read_text()
-        pattern = re.compile(
-            r"#ifndef\s+Q_OS_MACOS\b[\s\S]*?application\.setWindowIcon\([\s\S]*?#endif",
-            re.MULTILINE,
-        )
-        self.assertRegex(
-            source,
-            pattern,
-            "application.setWindowIcon() must stay guarded with #ifndef Q_OS_MACOS",
-        )
+        verify_set_window_icon_excludes_macos(MAIN_CPP.read_text())
+
+    def test_runtime_guard_checker_rejects_inverted_or_unguarded_calls(self):
+        inverted = """
+#ifndef Q_OS_MACOS
+#include <QIcon>
+#endif
+int main() {
+#ifdef Q_OS_MACOS
+    application.setWindowIcon(QIcon(":/branding/neden.png"));
+#endif
+}
+"""
+        with self.assertRaises(AssertionError):
+            verify_set_window_icon_excludes_macos(inverted)
+
+        else_branch = """
+#ifndef Q_OS_MACOS
+#include <QIcon>
+#else
+    application.setWindowIcon(QIcon(":/branding/neden.png"));
+#endif
+"""
+        with self.assertRaises(AssertionError):
+            verify_set_window_icon_excludes_macos(else_branch)
+
+        second_unguarded = """
+#ifndef Q_OS_MACOS
+    application.setWindowIcon(QIcon(":/branding/neden.png"));
+#endif
+    application.setWindowIcon(QIcon(":/branding/neden.png"));
+"""
+        with self.assertRaises(AssertionError):
+            verify_set_window_icon_excludes_macos(second_unguarded)
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS IconServices checks require Darwin")
     def test_icon_geometry_and_native_macos_rendering(self):

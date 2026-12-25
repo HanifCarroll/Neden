@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 
 // Generate Neden's macOS icon assets (Neden.icns + Assets.car) from the 1024x1024 master PNG.
+// Requires full Xcode (xcrun actool) for Assets.car compilation; ordinary builds use the committed outputs.
 // Usage:
 //   swift scripts/make_macos_icon.swift [--normalize-master] [master.png] [macos-output-dir]
 var normalizeMaster = false
@@ -67,6 +68,18 @@ func runTool(_ executable: String, _ arguments: [String]) throws {
     }
 }
 
+func replaceFile(at destination: URL, with source: URL, fm: FileManager) throws {
+    let stagedCopy = destination.deletingLastPathComponent()
+        .appendingPathComponent(".\(destination.lastPathComponent).tmp-\(UUID().uuidString)")
+    try fm.copyItem(at: source, to: stagedCopy)
+    do {
+        _ = try fm.replaceItemAt(destination, withItemAt: stagedCopy)
+    } catch {
+        try? fm.removeItem(at: stagedCopy)
+        throw error
+    }
+}
+
 let bounds = alphaBounds(of: srcRep)
 guard bounds.maxX >= bounds.minX && bounds.maxY >= bounds.minY else {
     fputs("Master PNG contains no opaque pixels: \(masterURL.path)\n", stderr)
@@ -95,9 +108,6 @@ if alreadyNormalized {
     ctx.interpolationQuality = .high
     ctx.draw(croppedTile, in: CGRect(x: 100, y: 100, width: 824, height: 824))
     master1024 = ctx.makeImage()!
-    if normalizeMaster {
-        try writePNG(master1024, to: masterURL)
-    }
 }
 
 let fm = FileManager.default
@@ -147,24 +157,30 @@ try JSONSerialization.data(withJSONObject: rootCatalog, options: [.prettyPrinted
 try JSONSerialization.data(withJSONObject: iconCatalog, options: [.prettyPrinted, .sortedKeys])
     .write(to: appiconsetDir.appendingPathComponent("Contents.json"))
 
-try fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
-let icnsOut = outputDir.appendingPathComponent("Neden.icns")
-try runTool("/usr/bin/iconutil", ["-c", "icns", iconsetDir.path, "-o", icnsOut.path])
+// Stage both generated assets in tempRoot before touching any tracked output.
+let stagedIcns = tempRoot.appendingPathComponent("Neden.icns")
+try runTool("/usr/bin/iconutil", ["-c", "icns", iconsetDir.path, "-o", stagedIcns.path])
 
 let partialPlist = actoolOutDir.appendingPathComponent("partial.plist")
 try runTool("/usr/bin/xcrun", [
     "actool", xcassetsDir.path,
     "--compile", actoolOutDir.path,
     "--platform", "macosx",
-    "--minimum-deployment-target", "14.0",
+    "--minimum-deployment-target", "13.0",
     "--optimization", "space",
     "--app-icon", "Neden",
     "--output-partial-info-plist", partialPlist.path
 ])
+let stagedCar = actoolOutDir.appendingPathComponent("Assets.car")
 
-let carOut = outputDir.appendingPathComponent("Assets.car")
-if fm.fileExists(atPath: carOut.path) {
-    try fm.removeItem(at: carOut)
+try fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
+if normalizeMaster && !alreadyNormalized {
+    let stagedMaster = tempRoot.appendingPathComponent("master.png")
+    try writePNG(master1024, to: stagedMaster)
+    try replaceFile(at: masterURL, with: stagedMaster, fm: fm)
 }
-try fm.copyItem(at: actoolOutDir.appendingPathComponent("Assets.car"), to: carOut)
+let icnsOut = outputDir.appendingPathComponent("Neden.icns")
+let carOut = outputDir.appendingPathComponent("Assets.car")
+try replaceFile(at: icnsOut, with: stagedIcns, fm: fm)
+try replaceFile(at: carOut, with: stagedCar, fm: fm)
 print("Generated \(icnsOut.path) and \(carOut.path)")
