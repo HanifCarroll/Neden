@@ -4,6 +4,8 @@ Standalone C++17, Qt Quick, and libmpv desktop player for watching local videos 
 
 Read the [desktop architecture](../../docs/desktop/ARCHITECTURE.md) and [development conventions](../../docs/development.md) before changing module boundaries or platform code.
 
+On first open, put subtitles next to the video using the same filename before the extension. For example, `Episode.tr.srt` and `Episode.en.srt` load in that order for `Episode.webm`. A single match goes in track one. Dropping your own files or reopening a video with saved choices takes priority. With more than two matches, choose tracks manually.
+
 ## How the desktop app is structured
 
 QML views stay focused on presentation and dispatch user actions into C++ coordinators. Those coordinators own playback state, subtitle synchronization, request cancellation, and local persistence:

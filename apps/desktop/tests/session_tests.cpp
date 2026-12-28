@@ -54,6 +54,38 @@ public:
 class SessionTests : public QObject {
     Q_OBJECT
 private slots:
+    void firstOpenMatchesOnlyThisEpisodeAndRespectsUserChoices() {
+        QTemporaryDir directory;
+        auto url = [&](QString name) { return QUrl::fromLocalFile(directory.filePath(name)); };
+        for (const auto name :
+             {"Show.1.webm", "Show.1.en.srt", "Show.10.tr.srt", "Show.2.webm", "Show.2.tr.srt",
+              "Show.2.en.srt", "Show.3.webm", "Show.3.srt", "Show.3.en.srt", "custom.srt"}) {
+            QFile file(directory.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("1\n00:00:00,000 --> 00:00:24,000\n" + QByteArray(name) + "\n");
+        }
+        RecentVideos recent(directory.path());
+        FakePlayback playback;
+        LearningSession session(&playback);
+        session.setRecentVideos(&recent);
+        QSignalSpy opened(&session, &LearningSession::mediaOpened);
+        session.openVideo(url("Show.1.webm"));
+        QCOMPARE(session.subtitle(), QString("Show.1.en.srt"));
+        QVERIFY(session.translation().isEmpty());
+        QVERIFY(opened.takeFirst().first().toBool());
+        session.openVideo(url("Show.2.webm"));
+        QCOMPARE(session.subtitle(), QString("Show.2.tr.srt"));
+        QCOMPARE(session.translation(), QString("Show.2.en.srt"));
+        session.clearTrack(true);
+        session.openSubtitles(url("custom.srt"));
+        session.acceptDrop({url("Show.3.webm"), url("custom.srt")});
+        QCOMPARE(session.subtitle(), QString("custom.srt"));
+        QVERIFY(session.translation().isEmpty());
+        session.openVideo(url("Show.2.webm"));
+        QCOMPARE(session.subtitle(), QString("custom.srt"));
+        QVERIFY(session.translation().isEmpty());
+    }
+
     void embeddedTextBecomesInteractiveAndGeneratedTracksKeepTheirTiming() {
         QTemporaryDir directory;
         QFile video(directory.filePath("video.mkv"));

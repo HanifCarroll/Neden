@@ -207,7 +207,8 @@ private:
     int pendingSubtitleCueIndex = -1;
     bool mediaReady = false;
     bool mediaOpenedPending = false;
-    QList<QUrl> pendingDroppedSubtitles;
+    QList<QUrl> droppedWithVideo;
+    QList<QUrl> pendingSubtitles;
     int currentSecondaryCueIndex = -1;
     PlaybackEngine *playbackEngine;
     int currentPrimaryCueIndex = -1;
