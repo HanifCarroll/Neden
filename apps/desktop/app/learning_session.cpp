@@ -1,5 +1,6 @@
 #include "learning_session.h"
 #include "media_path.h"
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <cmath>
@@ -9,6 +10,45 @@
 #include <QScopedValueRollback>
 #include <QDesktopServices>
 #include <QRegularExpression>
+
+namespace {
+const QStringList subtitleExtensions{"srt", "vtt", "ass", "ssa", "sup", "sub", "idx"};
+
+QList<QUrl> episodeSubtitles(const QString &path) {
+    const QFileInfo video(path);
+    const auto stem = video.completeBaseName().normalized(QString::NormalizationForm_C);
+    static const QRegularExpression tag(R"(^[. _-]([a-z]{2,3}|turkish|türkçe|english)(?:[-_][a-z]{2})?$)",
+                                        QRegularExpression::CaseInsensitiveOption);
+    QList<QUrl> matches;
+    int firstRank = 0;
+    const auto files = video.dir().entryInfoList(QDir::Files | QDir::Readable | QDir::NoSymLinks, QDir::Name);
+    for (const auto &file : files) {
+        if (!subtitleExtensions.contains(file.suffix().toLower()))
+            continue;
+        const auto name = file.completeBaseName().normalized(QString::NormalizationForm_C);
+        if (!name.startsWith(stem))
+            continue;
+        const auto suffix = name.mid(stem.size());
+        const auto match = tag.match(suffix);
+        if (!suffix.isEmpty() && !match.hasMatch())
+            continue;
+        if (matches.size() == 2)
+            return {};
+        const auto language = match.captured(1).toLower();
+        const int rank = QStringList{"tr", "tur", "turkish", "türkçe"}.contains(language) ? 0
+                         : QStringList{"en", "eng", "english"}.contains(language)         ? 2
+                                                                                          : 1;
+        const auto url = QUrl::fromLocalFile(file.absoluteFilePath());
+        if (matches.isEmpty() || rank < firstRank) {
+            matches.prepend(url);
+            firstRank = rank;
+        } else {
+            matches.append(url);
+        }
+    }
+    return matches;
+}
+} // namespace
 
 LearningSession::LearningSession(PlaybackEngine *playback, QObject *parent)
     : QObject(parent), playerPreferences(playback, this), mediaHistory(playerPreferences, this),
@@ -180,12 +220,12 @@ void LearningSession::finishOpening(const QString &path) {
 
     // 2. Restore the precise position and start playback even if a subtitle file is unavailable.
     mediaReady = true;
-    const auto droppedSubtitles = std::exchange(pendingDroppedSubtitles, {});
-    for (int index = 0; index < droppedSubtitles.size(); ++index) {
+    const auto initialSubtitles = std::exchange(pendingSubtitles, {});
+    for (int index = 0; index < initialSubtitles.size(); ++index) {
         if (index == 0)
-            openSubtitles(droppedSubtitles[index]);
+            openSubtitles(initialSubtitles[index]);
         else
-            openTranslation(droppedSubtitles[index]);
+            openTranslation(initialSubtitles[index]);
     }
     const double resumePosition = mediaHistory.prepareResume(duration());
     if (resumePosition > 0)
@@ -329,7 +369,7 @@ void LearningSession::openVideo(const QUrl &url) {
     mediaOpenedPending = false;
     invalidateSubtitleTools();
     embeddedTrackPaths.clear();
-    pendingDroppedSubtitles.clear();
+    pendingSubtitles = droppedWithVideo;
     previousSeekPosition = scrubStart = -1;
     clearLoop();
     resetInteraction(true);
@@ -358,10 +398,12 @@ void LearningSession::openVideo(const QUrl &url) {
     // 3. Bind study requests to this media before the adapter can finish loading it.
     if (studyServices && remote)
         studyServices->subtitles()->cancel();
+    const auto saved = mediaHistory.savedVideo();
+    if (!remote && !saved && pendingSubtitles.isEmpty())
+        pendingSubtitles = episodeSubtitles(currentMediaPath);
     if (studyServices && !remote) {
-        const auto saved = mediaHistory.savedVideo();
-        studyServices->subtitles()->setMedia(currentMediaPath,
-                                             !saved || saved->primarySubtitlePath.isEmpty());
+        studyServices->subtitles()->setMedia(
+            currentMediaPath, pendingSubtitles.isEmpty() && (!saved || saved->primarySubtitlePath.isEmpty()));
     }
     playbackEngine->open(currentMediaPath, false);
 }
@@ -680,15 +722,15 @@ void LearningSession::acceptDrop(const QList<QUrl> &urls) {
     QList<QUrl> videos, subtitles;
     for (const auto &url : urls) {
         const auto suffix = QFileInfo(url.toLocalFile()).suffix().toLower();
-        if (QStringList{"srt", "vtt", "ass", "ssa", "sup", "sub", "idx"}.contains(suffix))
+        if (subtitleExtensions.contains(suffix))
             subtitles << url;
         else
             videos << url;
     }
-    if (!videos.isEmpty())
+    if (!videos.isEmpty()) {
+        // The playback adapter may finish opening before openVideos returns.
+        QScopedValueRollback<QList<QUrl>> dropping(droppedWithVideo, subtitles.mid(0, 2));
         openVideos(videos);
-    if (!mediaReady && !videos.isEmpty()) {
-        pendingDroppedSubtitles = subtitles.mid(0, 2);
         return;
     }
     // Drop loads primary then secondary; explicit dialogs remain available for replacement.
