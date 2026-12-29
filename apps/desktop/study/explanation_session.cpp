@@ -78,8 +78,8 @@ void ExplanationSession::launchConversation(bool fallback) {
                 previous->disconnect(this);
                 previous->abort();
                 previous->deleteLater();
-                aiClient.resetConnections();
             }
+            aiClient.resetConnections();
             launchConversation(true);
         });
     }
@@ -159,7 +159,7 @@ void ExplanationSession::launchConversation(bool fallback) {
         if (firstDataTimeout > 0) {
             QTimer::singleShot(firstDataTimeout, reply, [this, reply, requestGenerationAtStart] {
                 if (aiReply != reply || requestGeneration != requestGenerationAtStart ||
-                    !answerText.isEmpty() || fallbackWaiting)
+                    !answerText.trimmed().isEmpty() || fallbackWaiting)
                     return;
                 ++requestGeneration;
                 aiReply = nullptr;
@@ -286,6 +286,9 @@ void ExplanationSession::repairBreakdown() {
             if (glossReply != reply)
                 return;
             consumeGlossRepair();
+            if (reply->error() != QNetworkReply::NoError &&
+                reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 0)
+                aiClient.resetConnections();
             if (glossReply == reply)
                 stopGlossRepair();
         });
@@ -341,9 +344,9 @@ void ExplanationSession::stop() {
         reply->disconnect(this);
         reply->abort();
         reply->deleteLater();
-        if (answerText.isEmpty())
-            aiClient.resetConnections();
     }
+    if (answerText.trimmed().isEmpty())
+        aiClient.resetConnections();
     pendingEvents.clear();
     requestState = answerText.isEmpty() ? "failed" : "incomplete";
     conversation.finish(requestState, "Stopped");

@@ -1313,6 +1313,222 @@ private slots:
         QCOMPARE(requests, 2);
         QCOMPARE(study.explanation()->answer(), QString("Objection"));
     }
+    void whitespaceOnlyDeltaTimesOutWithoutRetryingAndExplicitRetrySucceeds() {
+        QTemporaryDir directory;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int requests = 0;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto *socket = server.nextPendingConnection();
+            connect(socket, &QAbstractSocket::disconnected, socket, &QObject::deleteLater);
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                socket->readAll();
+                if (socket->property("sent").toBool())
+                    return;
+                socket->setProperty("sent", true);
+                ++requests;
+                if (requests == 1) {
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n"
+                                  "data: {\"choices\":[{\"delta\":{\"content\":\" \\n\"}}]}\n\n: keep-alive\n\n");
+                    auto *timer = new QTimer(socket);
+                    connect(timer, &QTimer::timeout, socket, [socket] {
+                        if (socket->state() == QAbstractSocket::ConnectedState)
+                            socket->write(": keep-alive\n\n");
+                    });
+                    timer->start(50);
+                    return;
+                }
+                const QByteArray body = "data: {\"choices\":[{\"delta\":{\"content\":\"Objection\"}}]}\n\ndata: [DONE]\n\n";
+                socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
+                              QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        StudyServices study(directory.path(),
+                            [](const QString &) { return QByteArray("synthetic-test-key"); });
+        study.explanation()->setFirstDataTimeoutMs(250);
+        QVERIFY(study.settings()->configure(QString("http://127.0.0.1:%1").arg(server.serverPort()), "mock",
+                                            "https://example.org/%s", false));
+        study.explanation()->explain("itiraz", "İtiraz ediyorum!");
+        QTRY_COMPARE(study.explanation()->state(), QString("failed"));
+        QVERIFY(study.explanation()->message().contains("did not respond in time"));
+        QTest::qWait(200);
+        QCOMPARE(requests, 1);
+        study.explanation()->retryExplanation();
+        QTRY_COMPARE(study.explanation()->state(), QString("complete"));
+        QCOMPARE(requests, 2);
+        QCOMPARE(study.explanation()->answer(), QString("Objection"));
+    }
+    void earlyPrimaryFailureResetsConnectionsOnFallbackAndStop() {
+        const auto runCase = [&](bool stopDuringWait) {
+            QTemporaryDir directory;
+            QTcpServer server;
+            QVERIFY(server.listen(QHostAddress::LocalHost));
+            int tcpConnections = 0;
+            int requests = 0;
+            connect(&server, &QTcpServer::newConnection, &server, [&] {
+                ++tcpConnections;
+                auto *socket = server.nextPendingConnection();
+                auto received = std::make_shared<QByteArray>();
+                connect(socket, &QAbstractSocket::disconnected, socket, &QObject::deleteLater);
+                connect(socket, &QTcpSocket::readyRead, socket, [&, socket, received] {
+                    *received += socket->readAll();
+                    while (true) {
+                        const int split = received->indexOf("\r\n\r\n");
+                        if (split < 0) return;
+                        int length = 0;
+                        for (const auto &line : received->left(split).split('\n'))
+                            if (line.toLower().startsWith("content-length:")) length = line.mid(15).trimmed().toInt();
+                        if (received->size() < split + 4 + length) return;
+                        received->remove(0, split + 4 + length);
+                        ++requests;
+                        if (requests == 1) {
+                            const QByteArray body = "{\"error\":\"busy\"}";
+                            socket->write("HTTP/1.1 429 Too Many Requests\r\nConnection: keep-alive\r\nContent-Length: " +
+                                          QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                        } else {
+                            const QByteArray body = "data: {\"choices\":[{\"delta\":{\"content\":\"Light\"}}]}\n\ndata: [DONE]\n\n";
+                            socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
+                                          QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                            socket->disconnectFromHost();
+                        }
+                    }
+                });
+            });
+            const QString endpoint = QString("http://127.0.0.1:%1").arg(server.serverPort());
+            StudyServices study(
+                directory.path(), [](const QString &) { return QByteArray("synthetic-test-key"); }, nullptr,
+                "https://api.opensubtitles.com/api/v1", endpoint);
+            QVERIFY(study.settings()->configure(endpoint, "mock", "https://example.org/%s", false));
+            QVERIFY(study.settings()->configureLearning(QVariantMap{{"sourceLanguage", "Turkish"},
+                                                                    {"explanationLanguage", "English"},
+                                                                    {"wordProvider", "off"},
+                                                                    {"primaryProvider", "configured"},
+                                                                    {"fallbackEnabled", true}}));
+            study.explanation()->explain("ışık", "Bir ışık gördüm.");
+            QTRY_COMPARE(requests, 1);
+            QTest::qWait(100);
+            QCOMPARE(tcpConnections, 1);
+            if (stopDuringWait) {
+                study.explanation()->stop();
+                QCOMPARE(study.explanation()->state(), QString("failed"));
+                QTest::qWait(200);
+                QCOMPARE(requests, 1);
+                study.explanation()->retryExplanation();
+                QTRY_COMPARE(study.explanation()->state(), QString("complete"));
+                QCOMPARE(requests, 2);
+                QVERIFY(tcpConnections >= 2);
+            } else {
+                QTRY_COMPARE_WITH_TIMEOUT(study.explanation()->state(), QString("complete"), 7000);
+                QCOMPARE(requests, 2);
+                QVERIFY(tcpConnections >= 2);
+            }
+        };
+        runCase(false);
+        runCase(true);
+    }
+    void concurrentHostedStudyRequestsSurviveConnectionReset() {
+        QTemporaryDir directory;
+        QTcpServer api;
+        QVERIFY(api.listen(QHostAddress::LocalHost, 0));
+        const QUrl origin(QString("http://127.0.0.1:%1").arg(api.serverPort()));
+        HostedAccount account(nullptr, origin, origin);
+        account.setCredentialStore([](auto done) { done({}, {}); }, [](QByteArray, auto done) { done({}); });
+        int caseIndex = 0;
+        connect(&api, &QTcpServer::newConnection, &api, [&] {
+            auto *socket = api.nextPendingConnection();
+            auto received = std::make_shared<QByteArray>();
+            connect(socket, &QAbstractSocket::disconnected, socket, &QObject::deleteLater);
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket, received] {
+                *received += socket->readAll();
+                const int split = received->indexOf("\r\n\r\n");
+                if (split < 0) return;
+                int length = 0;
+                const auto headers = received->left(split).split('\n');
+                for (const auto &line : headers)
+                    if (line.toLower().startsWith("content-length:")) length = line.mid(15).trimmed().toInt();
+                if (received->size() < split + 4 + length) return;
+                const auto path = headers.first().split(' ').value(1);
+                const auto req = QJsonDocument::fromJson(received->mid(split + 4, length)).object();
+                received->remove(0, split + 4 + length);
+                if (path == "/api/auth/oauth2/token") {
+                    const QByteArray response = R"({"access_token":"access-test","refresh_token":"refresh-test","expires_in":600,"token_type":"Bearer"})";
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
+                                  QByteArray::number(response.size()) + "\r\n\r\n" + response);
+                    socket->disconnectFromHost();
+                } else if (path == "/v1/account") {
+                    const QByteArray response = R"({"remaining":10})";
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
+                                  QByteArray::number(response.size()) + "\r\n\r\n" + response);
+                    socket->disconnectFromHost();
+                } else if (path == "/v1/study") {
+                    const bool isWord = req.value("operation").toString() == "word";
+                    if (caseIndex == 0 || caseIndex == 1) {
+                        if (!isWord) return; // Hold explanation open until Stop or first-data timeout.
+                        const QJsonArray wordList = req.value("words").toArray();
+                        QTimer::singleShot(250, socket, [socket, wordList] {
+                            if (socket->state() != QAbstractSocket::ConnectedState) return;
+                            QJsonArray entries;
+                            for (const auto &w : wordList)
+                                entries.append(QJsonObject{{"word", w}, {"meaning", "ok"}, {"partOfSpeech", "noun"}, {"parts", QJsonArray{}}});
+                            const QString payload = QString::fromUtf8(QJsonDocument(QJsonObject{{"entries", entries}}).toJson(QJsonDocument::Compact));
+                            const QByteArray json = QJsonDocument(QJsonObject{{"choices", QJsonArray{QJsonObject{{"delta", QJsonObject{{"content", payload}}}, {"finish_reason", "stop"}}}}}).toJson(QJsonDocument::Compact);
+                            const QByteArray body = "data: " + json + "\n\ndata: [DONE]\n\n";
+                            socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: " +
+                                          QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                            socket->disconnectFromHost();
+                        });
+                    } else {
+                        if (isWord) {
+                            socket->abort();
+                            return;
+                        }
+                        QTimer::singleShot(250, socket, [socket] {
+                            if (socket->state() != QAbstractSocket::ConnectedState) return;
+                            const QByteArray body = "data: {\"choices\":[{\"delta\":{\"content\":\"Light\"}}]}\n\ndata: [DONE]\n\n";
+                            socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: " +
+                                          QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                            socket->disconnectFromHost();
+                        });
+                    }
+                }
+            });
+        });
+        account.restoreToken("refresh-test");
+        QTRY_VERIFY(account.connected());
+        ProfileStore profile(directory.path());
+        AppSettings settings(profile);
+        auto reader = [](const QString &) { return QByteArray(); };
+        ExplanationSession explanations(settings, reader);
+        WordLookup words(reader);
+        explanations.setHostedAccount(&account);
+        words.setHostedAccount(&account);
+        account.setEnabled(true);
+        // Case 0: Stop on stalled explanation keeps delayed word lookup alive.
+        explanations.explain("itiraz", "İtiraz ediyorum.");
+        QJsonObject ctx0{{"clickedSubtitle", "Bir elma."}, {"sourceCue", "Bir elma."}, {"learningLanguage", "tr"}, {"explanationLanguage", "en"}};
+        words.lookupContext("elma", ctx0, "https://unused.example", "unused");
+        QTest::qWait(50);
+        explanations.stop();
+        QCOMPARE(explanations.state(), QString("failed"));
+        QTRY_COMPARE(words.state(), QString("complete"));
+        // Case 1: First-data timeout on stalled explanation keeps delayed word lookup alive.
+        caseIndex = 1;
+        explanations.setFirstDataTimeoutMs(150);
+        explanations.explain("kalem", "Bir kalem.");
+        QJsonObject ctx1{{"clickedSubtitle", "Bir masa."}, {"sourceCue", "Bir masa."}, {"learningLanguage", "tr"}, {"explanationLanguage", "en"}};
+        words.lookupContext("masa", ctx1, "https://unused.example", "unused");
+        QTRY_COMPARE(explanations.state(), QString("failed"));
+        QTRY_COMPARE(words.state(), QString("complete"));
+        // Case 2: Transport drop on word lookup keeps connecting explanation alive.
+        caseIndex = 2;
+        explanations.setFirstDataTimeoutMs(5000);
+        explanations.explain("kapı", "Kapıyı aç.");
+        QJsonObject ctx2{{"clickedSubtitle", "Bir kitap."}, {"sourceCue", "Bir kitap."}, {"learningLanguage", "tr"}, {"explanationLanguage", "en"}};
+        words.lookupContext("kitap", ctx2, "https://unused.example", "unused");
+        QTRY_COMPARE(words.state(), QString("failed"));
+        QTRY_COMPARE(explanations.state(), QString("complete"));
+    }
     void dictionaryEncodingAndDestinationValidation() {
         const auto url = AppSettings::buildDictionaryUrl("https://example.org/?q=%s", "İstanbul & ışık?#");
         QCOMPARE(QUrlQuery(url).queryItemValue("q", QUrl::FullyDecoded), QString("İstanbul & ışık?#"));

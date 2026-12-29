@@ -11,11 +11,20 @@ bool AiClient::allowedEndpoint(const QUrl &url) {
     return url.isValid() && !url.host().isEmpty() && (url.scheme() == "https" || isLoopbackEndpoint) &&
            url.userInfo().isEmpty() && !url.hasQuery() && !url.hasFragment();
 }
+AiClient::AiClient(CredentialReader credentialReader)
+    : readCredential(std::move(credentialReader)), activeNetwork(new ManagedNetwork(&networkOwner)) {}
 bool AiClient::usesHostedAccount() const { return hosted && hosted->enabled(); }
 void AiClient::resetConnections() {
-    networkAccessManager.clearConnectionCache();
-    if (hosted)
+    if (usesHostedAccount()) {
         hosted->resetConnections();
+        return;
+    }
+    if (activeNetwork->inFlight == 0) {
+        activeNetwork->clearConnectionCache();
+        return;
+    }
+    activeNetwork->retired = true;
+    activeNetwork = new ManagedNetwork(&networkOwner);
 }
 QNetworkReply *AiClient::post(const ChatRequest &options, const CredentialReader &credentialOverride) {
     if (usesHostedAccount()) {
@@ -57,7 +66,7 @@ QNetworkReply *AiClient::post(const ChatRequest &options, const CredentialReader
     const auto bytes = QJsonDocument(body).toJson(QJsonDocument::Compact);
     if (bytes.size() > 100000)
         throw std::runtime_error("The complete AI request exceeds its size limit. Nothing was sent.");
-    auto *reply = networkAccessManager.post(request, bytes);
+    auto *reply = activeNetwork->track(activeNetwork->post(request, bytes));
     reply->setReadBufferSize(options.responseLimitBytes + 1);
     return reply;
 }
