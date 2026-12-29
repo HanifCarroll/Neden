@@ -3,7 +3,9 @@
 #include <QNetworkReply>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QPointer>
 #include <functional>
+#include <memory>
 class HostedAccount;
 struct ChatRequest {
     QJsonObject hostedBody;
@@ -17,17 +19,25 @@ struct ChatRequest {
 class ManagedNetwork : public QNetworkAccessManager {
 public:
     explicit ManagedNetwork(QObject *parent) : QNetworkAccessManager(parent) {}
-    ~ManagedNetwork() override { retired = false; }
+    ~ManagedNetwork() override { state->retired = false; }
     QNetworkReply *track(QNetworkReply *reply) {
-        ++inFlight;
-        QObject::connect(reply, &QObject::destroyed, this, [this] {
-            if (--inFlight == 0 && retired)
-                deleteLater();
-        });
+        ++state->inFlight;
+        QObject::connect(reply, &QObject::destroyed, this,
+                         [state = state, self = QPointer<ManagedNetwork>(this)] {
+                             if (--state->inFlight == 0 && state->retired && self)
+                                 self->deleteLater();
+                         });
         return reply;
     }
-    int inFlight = 0;
-    bool retired = false;
+    bool idle() const { return state->inFlight == 0; }
+    void retire() { state->retired = true; }
+
+private:
+    struct State {
+        int inFlight = 0;
+        bool retired = false;
+    };
+    std::shared_ptr<State> state = std::make_shared<State>();
 };
 // Feature code supplies messages; this client owns provider wire options and private authentication.
 class AiClient {

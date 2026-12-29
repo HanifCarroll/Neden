@@ -93,7 +93,7 @@ private slots:
         request.endpoint = "https://never-contact.example.com";
         request.hostedBody = {{"operation", "word"}, {"word", "test"}};
         auto *reply = ai.post(request);
-        QCOMPARE(reply->request().attribute(QNetworkRequest::Http2AllowedAttribute).toBool(), false);
+        QCOMPARE(reply->request().attribute(QNetworkRequest::Http2AllowedAttribute, true).toBool(), false);
         QSignalSpy finished(reply, &QNetworkReply::finished);
         QVERIFY(finished.wait());
         reply->deleteLater();
@@ -103,7 +103,7 @@ private slots:
         byokRequest.model = "mock";
         byokRequest.messages = QJsonArray{QJsonObject{{"role", "user"}, {"content", "hi"}}};
         auto *byokReply = byok.post(byokRequest);
-        QCOMPARE(byokReply->request().attribute(QNetworkRequest::Http2AllowedAttribute).toBool(), false);
+        QCOMPARE(byokReply->request().attribute(QNetworkRequest::Http2AllowedAttribute, true).toBool(), false);
         byokReply->abort();
         byokReply->deleteLater();
         QCOMPARE(studyAuthorization, QByteArray("Bearer access-test"));
@@ -123,14 +123,16 @@ private slots:
         const QUrl origin(QString("http://127.0.0.1:%1").arg(api.serverPort()));
         HostedAccount account(nullptr, origin, origin);
         account.setCredentialStore([](auto done) { done({}, {}); }, [](QByteArray, auto done) { done({}); });
-        int tcpConnections = 0;
+        int nextSocketId = 0;
         int studyRequests = 0;
+        int accountRefreshes = 0;
+        QList<int> keepAliveSocketIds;
         QObject::connect(&api, &QTcpServer::newConnection, &api, [&] {
-            ++tcpConnections;
+            const int socketId = ++nextSocketId;
             auto *socket = api.nextPendingConnection();
             auto received = std::make_shared<QByteArray>();
             connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
-            connect(socket, &QTcpSocket::readyRead, socket, [&, socket, received] {
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket, socketId, received] {
                 *received += socket->readAll();
                 while (true) {
                     const int split = received->indexOf("\r\n\r\n");
@@ -141,6 +143,7 @@ private slots:
                         if (line.toLower().startsWith("content-length:")) length = line.mid(15).trimmed().toInt();
                     if (received->size() < split + 4 + length) return;
                     const auto path = headers.first().split(' ').value(1);
+                    const auto body = received->mid(split + 4, length);
                     received->remove(0, split + 4 + length);
                     if (path == "/api/auth/oauth2/token") {
                         const QByteArray response = R"({"access_token":"access-test","refresh_token":"refresh-test","expires_in":600,"token_type":"Bearer"})";
@@ -148,16 +151,18 @@ private slots:
                                       QByteArray::number(response.size()) + "\r\n\r\n" + response);
                         socket->disconnectFromHost();
                     } else if (path == "/v1/account") {
-                        QTimer::singleShot(250, socket, [socket] {
+                        QTimer::singleShot(250, socket, [&, socket] {
                             if (socket->state() != QAbstractSocket::ConnectedState) return;
+                            ++accountRefreshes;
                             const QByteArray response = R"({"remaining":10})";
                             socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
                                           QByteArray::number(response.size()) + "\r\n\r\n" + response);
                             socket->disconnectFromHost();
                         });
                     } else if (path == "/v1/study") {
-                        const int reqId = ++studyRequests;
-                        if (reqId == 1) {
+                        ++studyRequests;
+                        const QString word = QJsonDocument::fromJson(body).object().value("word").toString();
+                        if (word == "delayed") {
                             QTimer::singleShot(250, socket, [socket] {
                                 if (socket->state() != QAbstractSocket::ConnectedState) return;
                                 const QByteArray response = R"({"choices":[]})";
@@ -165,9 +170,10 @@ private slots:
                                               QByteArray::number(response.size()) + "\r\n\r\n" + response);
                                 socket->disconnectFromHost();
                             });
-                        } else if (reqId == 2) {
-                            // Hold request 2 open so it can be aborted while request 1 and account refresh run.
-                        } else {
+                        } else if (word == "stalled") {
+                            // Hold open so it can be aborted while delayed and account refresh finish.
+                        } else if (word == "keepalive") {
+                            keepAliveSocketIds.append(socketId);
                             const QByteArray response = R"({"choices":[]})";
                             socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nContent-Length: " +
                                           QByteArray::number(response.size()) + "\r\n\r\n" + response);
@@ -178,10 +184,13 @@ private slots:
         });
         account.restoreToken("refresh-test");
         QTRY_VERIFY(account.connected());
-        QCoreApplication::processEvents();
-        const QJsonObject body{{"operation", "word"}, {"word", "test"}};
-        auto *delayed = account.postStudy(body);
-        auto *stalled = account.postStudy(body);
+        QTRY_COMPARE(accountRefreshes, 1);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        const QJsonObject delayedBody{{"operation", "word"}, {"word", "delayed"}};
+        const QJsonObject stalledBody{{"operation", "word"}, {"word", "stalled"}};
+        const QJsonObject keepAliveBody{{"operation", "word"}, {"word", "keepalive"}};
+        auto *delayed = account.postStudy(delayedBody);
+        auto *stalled = account.postStudy(stalledBody);
         QSignalSpy delayedDone(delayed, &QNetworkReply::finished);
         account.refreshAccount();
         QTRY_COMPARE(studyRequests, 2);
@@ -192,21 +201,26 @@ private slots:
         QCOMPARE(delayed->error(), QNetworkReply::NoError);
         QCOMPARE(delayed->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 200);
         delayed->deleteLater();
+        // Wait for the explicit refresh plus the automatic post-study refreshes to settle before testing idle reset.
         QTRY_COMPARE(account.allowance().value("remaining").toInt(), 10);
-        QCoreApplication::processEvents();
-        // Idle connection reset must avoid reusing a kept-alive socket.
-        auto *keepAlive1 = account.postStudy(body);
+        QTRY_COMPARE(accountRefreshes, 4);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QTest::qWait(20);
+        auto *keepAlive1 = account.postStudy(keepAliveBody);
         QSignalSpy ka1Done(keepAlive1, &QNetworkReply::finished);
         QVERIFY(ka1Done.wait(2000));
         keepAlive1->deleteLater();
-        QCoreApplication::processEvents();
-        const int connectionsBeforeReset = tcpConnections;
+        QTRY_COMPARE(accountRefreshes, 5);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QTest::qWait(20);
+        // Idle connection reset must discard the kept-alive study socket rather than reusing it.
         account.resetConnections();
-        auto *keepAlive2 = account.postStudy(body);
+        auto *keepAlive2 = account.postStudy(keepAliveBody);
         QSignalSpy ka2Done(keepAlive2, &QNetworkReply::finished);
         QVERIFY(ka2Done.wait(2000));
         keepAlive2->deleteLater();
-        QVERIFY(tcpConnections > connectionsBeforeReset);
+        QCOMPARE(keepAliveSocketIds.size(), 2);
+        QVERIFY(keepAliveSocketIds[1] != keepAliveSocketIds[0]);
     }
     void onlyLanguageEvidenceLeavesDesktop() {
         const QJsonObject context{{"selection", "hello"}, {"sourceCue", "hello there"},

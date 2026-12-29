@@ -275,11 +275,11 @@ QJsonObject HostedAccount::languageContext(const QJsonObject &context) {
     return hostedLanguageContext(context);
 }
 void HostedAccount::resetConnections() {
-    if (activeNetwork->inFlight == 0) {
+    if (activeNetwork->idle()) {
         activeNetwork->clearConnectionCache();
         return;
     }
-    activeNetwork->retired = true;
+    activeNetwork->retire();
     activeNetwork = new ManagedNetwork(this);
 }
 QNetworkReply *HostedAccount::postStudy(const QJsonObject &body) {

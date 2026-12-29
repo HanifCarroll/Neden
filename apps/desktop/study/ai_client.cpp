@@ -19,11 +19,11 @@ void AiClient::resetConnections() {
         hosted->resetConnections();
         return;
     }
-    if (activeNetwork->inFlight == 0) {
+    if (activeNetwork->idle()) {
         activeNetwork->clearConnectionCache();
         return;
     }
-    activeNetwork->retired = true;
+    activeNetwork->retire();
     activeNetwork = new ManagedNetwork(&networkOwner);
 }
 QNetworkReply *AiClient::post(const ChatRequest &options, const CredentialReader &credentialOverride) {
