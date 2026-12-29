@@ -78,6 +78,7 @@ void ExplanationSession::launchConversation(bool fallback) {
                 previous->disconnect(this);
                 previous->abort();
                 previous->deleteLater();
+                aiClient.resetConnections();
             }
             launchConversation(true);
         });
@@ -120,6 +121,8 @@ void ExplanationSession::launchConversation(bool fallback) {
             const auto code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             const bool responseEndedNormally = reply->error() == QNetworkReply::NoError && code == 200;
             if (!responseEndedNormally) {
+                if (code == 0)
+                    aiClient.resetConnections();
                 requestState = answerText.isEmpty() ? "failed" : "incomplete";
                 statusText = hostedFailureMessage(
                     reply, pendingEvents, networkFailureMessage(code, reply->error(), "Explanation failed"));
@@ -153,9 +156,28 @@ void ExplanationSession::launchConversation(bool fallback) {
             emit changed();
         };
         connect(reply, &QNetworkReply::finished, this, finish);
+        if (firstDataTimeout > 0) {
+            QTimer::singleShot(firstDataTimeout, reply, [this, reply, requestGenerationAtStart] {
+                if (aiReply != reply || requestGeneration != requestGenerationAtStart ||
+                    !answerText.isEmpty() || fallbackWaiting)
+                    return;
+                ++requestGeneration;
+                aiReply = nullptr;
+                reply->disconnect(this);
+                reply->abort();
+                reply->deleteLater();
+                aiClient.resetConnections();
+                pendingEvents.clear();
+                requestState = "failed";
+                statusText = "The AI provider did not respond in time. Choose Try again.";
+                conversation.finish(requestState, statusText);
+                emit changed();
+            });
+        }
         QTimer::singleShot(120000, reply, [this, reply] {
             if (aiReply == reply) {
                 stop();
+                aiClient.resetConnections();
                 setMessage("Request timed out; any partial answer is incomplete.");
             }
         });
@@ -319,6 +341,8 @@ void ExplanationSession::stop() {
         reply->disconnect(this);
         reply->abort();
         reply->deleteLater();
+        if (answerText.isEmpty())
+            aiClient.resetConnections();
     }
     pendingEvents.clear();
     requestState = answerText.isEmpty() ? "failed" : "incomplete";

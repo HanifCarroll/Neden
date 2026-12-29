@@ -12,6 +12,11 @@ bool AiClient::allowedEndpoint(const QUrl &url) {
            url.userInfo().isEmpty() && !url.hasQuery() && !url.hasFragment();
 }
 bool AiClient::usesHostedAccount() const { return hosted && hosted->enabled(); }
+void AiClient::resetConnections() {
+    networkAccessManager.clearConnectionCache();
+    if (hosted)
+        hosted->resetConnections();
+}
 QNetworkReply *AiClient::post(const ChatRequest &options, const CredentialReader &credentialOverride) {
     if (usesHostedAccount()) {
         if (options.hostedBody.isEmpty()) throw std::runtime_error("Missing hosted study context.");
@@ -27,6 +32,7 @@ QNetworkReply *AiClient::post(const ChatRequest &options, const CredentialReader
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setRawHeader("Accept", "application/json");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     request.setTransferTimeout(options.timeoutMs);
     if (!options.noKeyRequired) {
         auto key = (credentialOverride ? credentialOverride : readCredential)(options.endpoint);

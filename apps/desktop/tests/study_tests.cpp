@@ -1231,6 +1231,88 @@ private slots:
         QCOMPARE(study.explanation()->subject(), QString("ışık"));
         QCOMPARE(study.explanation()->answer(), QString("Light"));
     }
+    void keepAliveOnlyStreamTimesOutWithoutRetryingAndExplicitRetrySucceeds() {
+        QTemporaryDir directory;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int requests = 0;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto *socket = server.nextPendingConnection();
+            connect(socket, &QAbstractSocket::disconnected, socket, &QObject::deleteLater);
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                socket->readAll();
+                if (socket->property("sent").toBool())
+                    return;
+                socket->setProperty("sent", true);
+                ++requests;
+                if (requests == 1) {
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n: keep-alive\n\n");
+                    auto *timer = new QTimer(socket);
+                    connect(timer, &QTimer::timeout, socket, [socket] {
+                        if (socket->state() == QAbstractSocket::ConnectedState)
+                            socket->write(": keep-alive\n\n");
+                    });
+                    timer->start(50);
+                    return;
+                }
+                const QByteArray body = "data: {\"choices\":[{\"delta\":{\"content\":\"Objection\"}}]}\n\ndata: [DONE]\n\n";
+                socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
+                              QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        StudyServices study(directory.path(),
+                            [](const QString &) { return QByteArray("synthetic-test-key"); });
+        study.explanation()->setFirstDataTimeoutMs(250);
+        QVERIFY(study.settings()->configure(QString("http://127.0.0.1:%1").arg(server.serverPort()), "mock",
+                                            "https://example.org/%s", false));
+        study.explanation()->explain("itiraz", "İtiraz ediyorum!");
+        QTRY_COMPARE(study.explanation()->state(), QString("failed"));
+        QVERIFY(study.explanation()->message().contains("did not respond in time"));
+        QTest::qWait(200);
+        QCOMPARE(requests, 1);
+        study.explanation()->retryExplanation();
+        QTRY_COMPARE(study.explanation()->state(), QString("complete"));
+        QCOMPARE(requests, 2);
+        QCOMPARE(study.explanation()->answer(), QString("Objection"));
+    }
+    void silentStallBeforeFirstDataTimesOutAndExplicitRetrySucceeds() {
+        QTemporaryDir directory;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int requests = 0;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto *socket = server.nextPendingConnection();
+            connect(socket, &QAbstractSocket::disconnected, socket, &QObject::deleteLater);
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                socket->readAll();
+                if (socket->property("sent").toBool())
+                    return;
+                socket->setProperty("sent", true);
+                ++requests;
+                if (requests == 1)
+                    return;
+                const QByteArray body = "data: {\"choices\":[{\"delta\":{\"content\":\"Objection\"}}]}\n\ndata: [DONE]\n\n";
+                socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
+                              QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        StudyServices study(directory.path(),
+                            [](const QString &) { return QByteArray("synthetic-test-key"); });
+        study.explanation()->setFirstDataTimeoutMs(250);
+        QVERIFY(study.settings()->configure(QString("http://127.0.0.1:%1").arg(server.serverPort()), "mock",
+                                            "https://example.org/%s", false));
+        study.explanation()->explain("itiraz", "İtiraz ediyorum!");
+        QTRY_COMPARE(study.explanation()->state(), QString("failed"));
+        QVERIFY(study.explanation()->message().contains("did not respond in time"));
+        QTest::qWait(200);
+        QCOMPARE(requests, 1);
+        study.explanation()->retryExplanation();
+        QTRY_COMPARE(study.explanation()->state(), QString("complete"));
+        QCOMPARE(requests, 2);
+        QCOMPARE(study.explanation()->answer(), QString("Objection"));
+    }
     void dictionaryEncodingAndDestinationValidation() {
         const auto url = AppSettings::buildDictionaryUrl("https://example.org/?q=%s", "İstanbul & ışık?#");
         QCOMPARE(QUrlQuery(url).queryItemValue("q", QUrl::FullyDecoded), QString("İstanbul & ışık?#"));

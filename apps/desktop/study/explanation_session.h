@@ -46,6 +46,7 @@ public:
     void setHostedAccount(HostedAccount *account) { aiClient.setHostedAccount(account); }
     void setWordLookup(const WordLookup &lookup) { wordLookup = &lookup; }
     void setLunaCredentialReader(AiClient::CredentialReader reader) { lunaCredentialReader = std::move(reader); }
+    void setFirstDataTimeoutMs(int milliseconds) { firstDataTimeout = milliseconds; }
 signals:
     void changed();
     void replyStarted();
@@ -78,5 +79,6 @@ private:
     Conversation conversation;
     std::optional<StudyTarget> activeTarget;
     bool fallbackWaiting = false;
+    int firstDataTimeout = 15000;
     quint64 requestGeneration = 0;
 };

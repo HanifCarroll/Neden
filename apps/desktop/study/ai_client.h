@@ -19,6 +19,7 @@ public:
     using CredentialReader = std::function<QByteArray(const QString &)>;
     explicit AiClient(CredentialReader credentialReader) : readCredential(std::move(credentialReader)) {}
     QNetworkReply *post(const ChatRequest &request, const CredentialReader &credentialOverride = {});
+    void resetConnections();
     void setHostedAccount(HostedAccount *account) { hosted = account; }
     bool usesHostedAccount() const;
     static bool allowedEndpoint(const QUrl &url);

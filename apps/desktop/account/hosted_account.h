@@ -54,6 +54,7 @@ public:
     Q_INVOKABLE void refreshAccount();
     Q_INVOKABLE void manageAccount();
     QNetworkReply *postStudy(const QJsonObject &body);
+    void resetConnections() { network.clearConnectionCache(); }
     static QJsonObject languageContext(const QJsonObject &context);
 signals:
     void changed();

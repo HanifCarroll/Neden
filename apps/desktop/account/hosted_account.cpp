@@ -282,6 +282,7 @@ QNetworkReply *HostedAccount::postStudy(const QJsonObject &body) {
     if (bytes.size() > 32000)
         throw std::runtime_error("This conversation is too long. Start a new explanation.");
     auto request = authenticatedRequest("/v1/study");
+    request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     request.setRawHeader("Idempotency-Key", QUuid::createUuid().toByteArray(QUuid::WithoutBraces));
     auto *reply = network.post(request, bytes);
     reply->setProperty("nedenHosted", true);
