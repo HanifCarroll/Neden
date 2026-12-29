@@ -239,6 +239,8 @@ void WordLookup::lookupContext(const QString &word, const QJsonObject &context, 
             if (line && singleWord.isEmpty() && status == 200 &&
                 ((error == QNetworkReply::NoError && batchError.isEmpty()) || !line->cards.isEmpty()))
                 line->batchFinished = true;
+            if (error != QNetworkReply::NoError && status == 0)
+                aiClient.resetConnections();
             if (batchError.isEmpty() && (error != QNetworkReply::NoError || status != 200))
                 batchError = hostedFailureMessage(networkReply, networkReply->readAll(),
                     networkFailureMessage(status, error, "Word lookup failed"));
@@ -411,6 +413,8 @@ void WordLookup::observe(QNetworkReply *networkReply) {
         reply = nullptr;
         const int code = networkReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         try {
+            if (networkReply->error() != QNetworkReply::NoError && code == 0)
+                aiClient.resetConnections();
             if (networkReply->error() != QNetworkReply::NoError || code != 200)
                 throw std::runtime_error(hostedFailureMessage(networkReply, networkReply->readAll(),
                     networkFailureMessage(code, networkReply->error(), "Word details failed")).toStdString());

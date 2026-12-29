@@ -17,6 +17,7 @@
 #define NEDEN_CLOUD_WEBSITE_ORIGIN "https://neden.hanifcarroll.com"
 #endif
 
+class ManagedNetwork;
 // Owns browser authorization, token renewal and authenticated hosted requests.
 // Refresh tokens cross only the injected credential-store boundary, never QML or settings.
 class HostedAccount : public QObject {
@@ -54,6 +55,7 @@ public:
     Q_INVOKABLE void refreshAccount();
     Q_INVOKABLE void manageAccount();
     QNetworkReply *postStudy(const QJsonObject &body);
+    void resetConnections();
     static QJsonObject languageContext(const QJsonObject &context);
 signals:
     void changed();
@@ -68,7 +70,7 @@ private:
     QNetworkReply *send(const QString &path, const QByteArray &body, bool form = false);
     QNetworkRequest authenticatedRequest(const QString &path) const;
     QUrl apiOrigin, websiteOrigin, redirectUri;
-    QNetworkAccessManager network;
+    ManagedNetwork *activeNetwork = nullptr;
     QTcpServer callbackServer;
     QTimer signInTimeout, refreshTimer;
     QPointer<QNetworkReply> tokenReply;

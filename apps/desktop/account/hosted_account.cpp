@@ -23,7 +23,8 @@ bool validToken(const QByteArray &value) {
 }
 }
 HostedAccount::HostedAccount(QObject *parent, QUrl api, QUrl website)
-    : QObject(parent), apiOrigin(std::move(api)), websiteOrigin(std::move(website)) {
+    : QObject(parent), apiOrigin(std::move(api)), websiteOrigin(std::move(website)),
+      activeNetwork(new ManagedNetwork(this)) {
     if (!AiClient::allowedEndpoint(apiOrigin) || !AiClient::allowedEndpoint(websiteOrigin))
         throw std::invalid_argument("Invalid hosted account origin");
     connect(&callbackServer, &QTcpServer::newConnection, this, &HostedAccount::acceptCallback);
@@ -141,7 +142,7 @@ QNetworkReply *HostedAccount::send(const QString &path, const QByteArray &body, 
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(30000);
     request.setHeader(QNetworkRequest::ContentTypeHeader, form ? "application/x-www-form-urlencoded" : "application/json");
-    auto *reply = network.post(request, body);
+    auto *reply = activeNetwork->track(activeNetwork->post(request, body));
     reply->setReadBufferSize(64001);
     connect(reply, &QNetworkReply::readyRead, reply, [reply] {
         if (reply->bytesAvailable() > 64000) reply->abort();
@@ -253,7 +254,7 @@ QNetworkRequest HostedAccount::authenticatedRequest(const QString &path) const {
 void HostedAccount::refreshAccount() {
     if (!connected()) return;
     const auto requestGeneration = generation;
-    auto *reply = network.get(authenticatedRequest("/v1/account"));
+    auto *reply = activeNetwork->track(activeNetwork->get(authenticatedRequest("/v1/account")));
     reply->setReadBufferSize(16001);
     connect(reply, &QNetworkReply::readyRead, reply, [reply] {
         if (reply->bytesAvailable() > 16000) reply->abort();
@@ -273,6 +274,14 @@ void HostedAccount::manageAccount() {
 QJsonObject HostedAccount::languageContext(const QJsonObject &context) {
     return hostedLanguageContext(context);
 }
+void HostedAccount::resetConnections() {
+    if (activeNetwork->idle()) {
+        activeNetwork->clearConnectionCache();
+        return;
+    }
+    activeNetwork->retire();
+    activeNetwork = new ManagedNetwork(this);
+}
 QNetworkReply *HostedAccount::postStudy(const QJsonObject &body) {
     if (!connected()) {
         renew();
@@ -282,8 +291,9 @@ QNetworkReply *HostedAccount::postStudy(const QJsonObject &body) {
     if (bytes.size() > 32000)
         throw std::runtime_error("This conversation is too long. Start a new explanation.");
     auto request = authenticatedRequest("/v1/study");
+    request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     request.setRawHeader("Idempotency-Key", QUuid::createUuid().toByteArray(QUuid::WithoutBraces));
-    auto *reply = network.post(request, bytes);
+    auto *reply = activeNetwork->track(activeNetwork->post(request, bytes));
     reply->setProperty("nedenHosted", true);
     reply->setReadBufferSize(256001);
     connect(reply, &QNetworkReply::finished, this, &HostedAccount::refreshAccount);

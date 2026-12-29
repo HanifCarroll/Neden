@@ -11,7 +11,21 @@ bool AiClient::allowedEndpoint(const QUrl &url) {
     return url.isValid() && !url.host().isEmpty() && (url.scheme() == "https" || isLoopbackEndpoint) &&
            url.userInfo().isEmpty() && !url.hasQuery() && !url.hasFragment();
 }
+AiClient::AiClient(CredentialReader credentialReader)
+    : readCredential(std::move(credentialReader)), activeNetwork(new ManagedNetwork(&networkOwner)) {}
 bool AiClient::usesHostedAccount() const { return hosted && hosted->enabled(); }
+void AiClient::resetConnections() {
+    if (usesHostedAccount()) {
+        hosted->resetConnections();
+        return;
+    }
+    if (activeNetwork->idle()) {
+        activeNetwork->clearConnectionCache();
+        return;
+    }
+    activeNetwork->retire();
+    activeNetwork = new ManagedNetwork(&networkOwner);
+}
 QNetworkReply *AiClient::post(const ChatRequest &options, const CredentialReader &credentialOverride) {
     if (usesHostedAccount()) {
         if (options.hostedBody.isEmpty()) throw std::runtime_error("Missing hosted study context.");
@@ -27,6 +41,7 @@ QNetworkReply *AiClient::post(const ChatRequest &options, const CredentialReader
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setRawHeader("Accept", "application/json");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     request.setTransferTimeout(options.timeoutMs);
     if (!options.noKeyRequired) {
         auto key = (credentialOverride ? credentialOverride : readCredential)(options.endpoint);
@@ -51,7 +66,7 @@ QNetworkReply *AiClient::post(const ChatRequest &options, const CredentialReader
     const auto bytes = QJsonDocument(body).toJson(QJsonDocument::Compact);
     if (bytes.size() > 100000)
         throw std::runtime_error("The complete AI request exceeds its size limit. Nothing was sent.");
-    auto *reply = networkAccessManager.post(request, bytes);
+    auto *reply = activeNetwork->track(activeNetwork->post(request, bytes));
     reply->setReadBufferSize(options.responseLimitBytes + 1);
     return reply;
 }
