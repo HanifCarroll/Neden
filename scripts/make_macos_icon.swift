@@ -140,21 +140,25 @@ func solveLinearSystem(_ aInput: [[Double]], _ bInput: [Double]) -> [Double] {
 
 func renderRGBA(_ image: CGImage, size: Int, srgb: CGColorSpace) -> [UInt8] {
     var buffer = [UInt8](repeating: 0, count: size * size * 4)
-    let ctx = CGContext(
-        data: &buffer, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
-        space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    )!
-    ctx.interpolationQuality = .high
-    ctx.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+    buffer.withUnsafeMutableBytes { ptr in
+        let ctx = CGContext(
+            data: ptr.baseAddress, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+            space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+    }
     return buffer
 }
 
 func makeImage(from buffer: inout [UInt8], size: Int, srgb: CGColorSpace, alphaInfo: CGImageAlphaInfo) -> CGImage {
-    let ctx = CGContext(
-        data: &buffer, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
-        space: srgb, bitmapInfo: alphaInfo.rawValue
-    )!
-    return ctx.makeImage()!
+    buffer.withUnsafeMutableBytes { ptr in
+        let ctx = CGContext(
+            data: ptr.baseAddress, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+            space: srgb, bitmapInfo: alphaInfo.rawValue
+        )!
+        return ctx.makeImage()!
+    }
 }
 
 func unpremultipliedRGB(_ buf: [UInt8], offset: Int) -> (r: Double, g: Double, b: Double, a: Double) {
