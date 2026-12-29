@@ -1,4 +1,5 @@
 """Regression checks for the macOS app bundle icon assets and Dock rendering."""
+import json
 from pathlib import Path
 import plistlib
 import re
@@ -94,6 +95,18 @@ class MacosIconTests(unittest.TestCase):
         self.assertEqual(plist.get("CFBundleIconName"), "Neden")
         self.assertTrue(ICNS_PATH.is_file() and ICNS_PATH.stat().st_size > 0)
         self.assertTrue(CAR_PATH.is_file() and CAR_PATH.stat().st_size > 0)
+
+        if sys.platform == "darwin":
+            info = json.loads(
+                subprocess.check_output(["/usr/bin/assetutil", "--info", str(CAR_PATH)], text=True)
+            )
+            self.assertTrue(
+                any(
+                    entry.get("AssetType") == "IconImageStack" and entry.get("Name") == "Neden"
+                    for entry in info
+                ),
+                "Assets.car must include a native IconImageStack named Neden for macOS 26/27",
+            )
 
         cmake = CMAKE_PATH.read_text()
         self.assertIn("target_sources(NedenQt PRIVATE macos/Neden.icns macos/Assets.car)", cmake)
@@ -195,23 +208,27 @@ checkBounds("shared/branding/neden.png", masterPath)
 checkBounds("Neden.icns@1024", icns1024Path)
 
 let icon = NSWorkspace.shared.icon(forFile: appPath)
-for sz in [16, 32, 64, 128, 256, 512] {
-    let rep = NSBitmapImageRep(
-        bitmapDataPlanes: nil, pixelsWide: sz, pixelsHigh: sz,
-        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-    )!
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)!
-    icon.draw(in: NSRect(x: 0, y: 0, width: sz, height: sz))
-    NSGraphicsContext.restoreGraphicsState()
-    let sx = Int(Double(sz) * 0.14)
-    let sy = sz / 2
-    let c = rep.colorAt(x: sx, y: sy)!
-    precondition(
-        c.blueComponent > 0.7 && c.redComponent < 0.3,
-        "Rendered icon at \(sz)px rim (\(sx),\(sy)) is not Neden blue: r=\(c.redComponent) g=\(c.greenComponent) b=\(c.blueComponent)"
-    )
+for pt in [16, 32, 64, 128, 256, 512] {
+    for scale in [1, 2] {
+        let px = pt * scale
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        )!
+        rep.size = NSSize(width: pt, height: pt)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)!
+        icon.draw(in: NSRect(x: 0, y: 0, width: pt, height: pt))
+        NSGraphicsContext.restoreGraphicsState()
+        let sx = Int(Double(px) * 0.14)
+        let sy = px / 2
+        let c = rep.colorAt(x: sx, y: sy)!
+        precondition(
+            c.alphaComponent > 0.5 && c.blueComponent > 0.7 && c.redComponent < 0.3,
+            "Rendered icon at \(pt)pt@\(scale)x (\(px)px) rim (\(sx),\(sy)) is not Neden blue: r=\(c.redComponent) g=\(c.greenComponent) b=\(c.blueComponent) a=\(c.alphaComponent)"
+        )
+    }
 }
 """
             subprocess.run(

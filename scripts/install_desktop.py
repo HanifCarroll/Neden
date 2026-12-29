@@ -418,6 +418,7 @@ def main():
                 destination.rename(backup)
             try:
                 replacement.rename(destination)
+                os.utime(destination, None)
                 run("codesign", "--verify", "--deep", "--strict", destination)
                 register = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
                 run(register, "-f", destination)
