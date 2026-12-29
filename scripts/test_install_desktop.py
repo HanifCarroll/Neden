@@ -1,5 +1,7 @@
 """Protect existing installations when configuring a contributor's build."""
+import os
 from pathlib import Path
+import time
 import plistlib
 import subprocess
 import tempfile
@@ -285,6 +287,38 @@ class InstallFlowTests(unittest.TestCase):
         self.assertEqual((destination / 'label').read_text(), 'new')
         kept = [path for path in destination.parent.iterdir() if path.name.startswith('Neden (previous')]
         self.assertEqual([(path / 'label').read_text() for path in kept], ['old'])
+
+    def test_install_refreshes_bundle_mtime_before_lsregister(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / 'build/desktop').mkdir(parents=True)
+        (root / 'build/desktop/CMakeCache.txt').write_text('NEDEN_SIGNING_IDENTITY:STRING=Example\n')
+        destination = root / 'Applications/Neden.app'
+        (destination / 'Contents').mkdir(parents=True)
+        (destination / 'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': BUNDLE_ID}))
+        old_mtime = 1577836800  # 2020-01-01T00:00:00Z
+        observed_mtimes = []
+
+        def run(*command):
+            command = [str(part) for part in command]
+            if command[0] == 'ditto':
+                target = Path(command[2])
+                target.mkdir(parents=True)
+                os.utime(target, (old_mtime, old_mtime))
+            if command[0].endswith('lsregister'):
+                observed_mtimes.append(destination.stat().st_mtime)
+
+        before = time.time() - 1
+        with patch('install_desktop.sys.platform', 'darwin'), patch('install_desktop.ROOT', root), \
+                patch('install_desktop.sys.argv', ['install_desktop.py', '--no-launch', '--no-quit',
+                                                   '--prebuilt', str(root / 'Neden.app'), '--destination', str(destination)]), \
+                patch('install_desktop.check_prebuilt', return_value='abc1234'), patch('install_desktop.sign_bundle'), \
+                patch('install_desktop.validate_install_destination'), patch('install_desktop.run', side_effect=run), \
+                patch('install_desktop.running_pids', return_value=[]):
+            main()
+        self.assertEqual(len(observed_mtimes), 1)
+        self.assertGreaterEqual(observed_mtimes[0], before)
 
     def test_rejected_package_and_open_app_have_their_own_exit_status(self):
         for error, status in ((PrebuiltRejected('rejected'), 4), (InstalledAppRunning('open'), 3)):

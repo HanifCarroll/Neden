@@ -1,5 +1,9 @@
 """Regression checks for the macOS app bundle icon assets and Dock rendering."""
+from __future__ import annotations
+
+import json
 from pathlib import Path
+import platform
 import plistlib
 import re
 import shutil
@@ -82,6 +86,47 @@ def verify_set_window_icon_excludes_macos(source: str) -> None:
         raise AssertionError("Expected a non-macOS setWindowIcon() call in main.cpp")
 
 
+def verify_asset_catalog_icon_stack(
+    car_path: Path,
+    *,
+    is_darwin: bool | None = None,
+    mac_version: str | None = None,
+    assetutil_json: str | None = None,
+) -> None:
+    """Assert Assets.car includes the Icon Composer stack and appropriate host assetutil entries."""
+    if b"Neden.iconstack" not in car_path.read_bytes():
+        raise AssertionError("Assets.car must contain the compiled Neden.iconstack payload")
+
+    on_darwin = sys.platform == "darwin" if is_darwin is None else is_darwin
+    if not on_darwin:
+        return
+
+    version_str = platform.mac_ver()[0] if mac_version is None else mac_version
+    major = int(version_str.split(".", 1)[0]) if version_str else 0
+    raw = (
+        subprocess.check_output(["/usr/bin/assetutil", "--info", str(car_path)], text=True)
+        if assetutil_json is None
+        else assetutil_json
+    )
+    info = json.loads(raw)
+    if major >= 26:
+        if not any(
+            entry.get("AssetType") == "IconImageStack" and entry.get("Name") == "Neden"
+            for entry in info
+        ):
+            raise AssertionError(
+                "Assets.car must include a native IconImageStack named Neden for macOS 26/27"
+            )
+    else:
+        if not any(
+            entry.get("AssetType") in ("MultiSized Image", "Icon Image") and entry.get("Name") == "Neden"
+            for entry in info
+        ):
+            raise AssertionError(
+                "Assets.car must include macOS 13+ fallback icon entries named Neden"
+            )
+
+
 class MacosIconTests(unittest.TestCase):
     def test_bundle_metadata_declares_icns_and_asset_catalog(self):
         rendered = (
@@ -95,12 +140,38 @@ class MacosIconTests(unittest.TestCase):
         self.assertTrue(ICNS_PATH.is_file() and ICNS_PATH.stat().st_size > 0)
         self.assertTrue(CAR_PATH.is_file() and CAR_PATH.stat().st_size > 0)
 
+        verify_asset_catalog_icon_stack(CAR_PATH)
+
         cmake = CMAKE_PATH.read_text()
         self.assertIn("target_sources(NedenQt PRIVATE macos/Neden.icns macos/Assets.car)", cmake)
         self.assertIn(
             "set_source_files_properties(macos/Neden.icns macos/Assets.car PROPERTIES MACOSX_PACKAGE_LOCATION Resources)",
             cmake,
         )
+
+    def test_asset_catalog_icon_stack_checker_handles_macos_versions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            car = Path(directory) / "Assets.car"
+            stack_json = json.dumps([{"AssetType": "IconImageStack", "Name": "Neden"}])
+            fallback_json = json.dumps([{"AssetType": "Icon Image", "Name": "Neden"}])
+
+            car.write_bytes(b"header Neden.iconstack footer")
+            verify_asset_catalog_icon_stack(
+                car, is_darwin=True, mac_version="27.4", assetutil_json=stack_json
+            )
+            with self.assertRaisesRegex(AssertionError, "IconImageStack"):
+                verify_asset_catalog_icon_stack(
+                    car, is_darwin=True, mac_version="27.4", assetutil_json=fallback_json
+                )
+            verify_asset_catalog_icon_stack(
+                car, is_darwin=True, mac_version="15.7", assetutil_json=fallback_json
+            )
+
+            car.write_bytes(b"legacy catalog without stack")
+            with self.assertRaisesRegex(AssertionError, "Neden.iconstack"):
+                verify_asset_catalog_icon_stack(
+                    car, is_darwin=True, mac_version="15.7", assetutil_json=fallback_json
+                )
 
     def test_macos_does_not_override_dock_icon_at_runtime(self):
         verify_set_window_icon_excludes_macos(MAIN_CPP.read_text())
@@ -147,8 +218,14 @@ int main() {
                 ["/usr/bin/iconutil", "-c", "iconset", str(ICNS_PATH), "-o", str(iconset)],
                 check=True,
             )
+            for pt in (16, 32, 128, 256, 512):
+                for scale in (1, 2):
+                    suffix = "@2x" if scale == 2 else ""
+                    self.assertTrue(
+                        (iconset / f"icon_{pt}x{pt}{suffix}.png").is_file(),
+                        f"Neden.icns is missing icon_{pt}x{pt}{suffix}.png",
+                    )
             icns_1024 = iconset / "icon_512x512@2x.png"
-            self.assertTrue(icns_1024.is_file())
 
             app_bundle = tmp / "NedenIconCheck.app"
             (app_bundle / "Contents/Resources").mkdir(parents=True)
@@ -195,23 +272,27 @@ checkBounds("shared/branding/neden.png", masterPath)
 checkBounds("Neden.icns@1024", icns1024Path)
 
 let icon = NSWorkspace.shared.icon(forFile: appPath)
-for sz in [16, 32, 64, 128, 256, 512] {
-    let rep = NSBitmapImageRep(
-        bitmapDataPlanes: nil, pixelsWide: sz, pixelsHigh: sz,
-        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-    )!
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)!
-    icon.draw(in: NSRect(x: 0, y: 0, width: sz, height: sz))
-    NSGraphicsContext.restoreGraphicsState()
-    let sx = Int(Double(sz) * 0.14)
-    let sy = sz / 2
-    let c = rep.colorAt(x: sx, y: sy)!
-    precondition(
-        c.blueComponent > 0.7 && c.redComponent < 0.3,
-        "Rendered icon at \(sz)px rim (\(sx),\(sy)) is not Neden blue: r=\(c.redComponent) g=\(c.greenComponent) b=\(c.blueComponent)"
-    )
+for pt in [16, 32, 64, 128, 256, 512] {
+    for scale in [1, 2] {
+        let px = pt * scale
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        )!
+        rep.size = NSSize(width: pt, height: pt)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)!
+        icon.draw(in: NSRect(x: 0, y: 0, width: pt, height: pt))
+        NSGraphicsContext.restoreGraphicsState()
+        let sx = Int(Double(px) * 0.14)
+        let sy = px / 2
+        let c = rep.colorAt(x: sx, y: sy)!
+        precondition(
+            c.alphaComponent > 0.5 && c.blueComponent > 0.7 && c.redComponent < 0.3,
+            "Rendered icon at \(pt)pt@\(scale)x (\(px)px) rim (\(sx),\(sy)) is not Neden blue: r=\(c.redComponent) g=\(c.greenComponent) b=\(c.blueComponent) a=\(c.alphaComponent)"
+        )
+    }
 }
 """
             subprocess.run(
