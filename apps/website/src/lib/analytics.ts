@@ -1,7 +1,11 @@
-import posthog, { type CaptureResult } from "posthog-js"
+import posthog, { type CaptureOptions, type CaptureResult } from "posthog-js"
 
 export const ANALYTICS_HOSTS = new Set(["neden.hanifcarroll.com"])
 export const INTERNAL_BROWSER_KEY = "neden.analytics.internal"
+export const OUTBOUND_CAPTURE_OPTIONS: CaptureOptions = {
+  send_instantly: true,
+  transport: "sendBeacon",
+}
 const REFERRER_KEYS = [
   "$referrer",
   "$initial_referrer",
@@ -57,6 +61,34 @@ export function isAnalyticsAllowed(env: BrowserPrivacyEnv): boolean {
   return true
 }
 
+export interface TrackedElementLike {
+  dataset: {
+    trackEvent?: string
+    trackLocation?: string
+    trackPlatform?: string
+  }
+}
+
+export function captureTrackedElementClick(
+  element: TrackedElementLike,
+  capture: (
+    eventName: string,
+    properties?: Record<string, string>,
+    options?: CaptureOptions,
+  ) => unknown = posthog.capture.bind(posthog),
+): boolean {
+  const eventName = element.dataset.trackEvent
+  if (!eventName) return false
+  const properties: Record<string, string> = {
+    location: element.dataset.trackLocation || "unknown",
+  }
+  if (element.dataset.trackPlatform) {
+    properties.platform = element.dataset.trackPlatform
+  }
+  capture(eventName, properties, OUTBOUND_CAPTURE_OPTIONS)
+  return true
+}
+
 function readBrowserEnv(): BrowserPrivacyEnv {
   let internalFlag: string | null
   try {
@@ -105,16 +137,8 @@ export function initNedenAnalytics(token?: string): void {
   document.addEventListener("click", (event) => {
     const target = event.target
     if (!(target instanceof Element)) return
-    const link = target.closest("a[data-track-event]")
-    if (!(link instanceof HTMLAnchorElement)) return
-    const eventName = link.dataset.trackEvent
-    if (!eventName) return
-    const properties: Record<string, string> = {
-      location: link.dataset.trackLocation || "unknown",
-    }
-    if (link.dataset.trackPlatform) {
-      properties.platform = link.dataset.trackPlatform
-    }
-    posthog.capture(eventName, properties)
+    const tracked = target.closest("a[data-track-event], button[data-track-event]")
+    if (!(tracked instanceof HTMLElement)) return
+    captureTrackedElementClick(tracked)
   })
 }

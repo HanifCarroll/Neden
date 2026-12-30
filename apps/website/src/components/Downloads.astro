@@ -1,6 +1,7 @@
 ---
 import LinkButton from "./LinkButton.astro"
 import { releases, releasesUrl } from "../data/releases"
+import { Copy } from "lucide-react"
 ---
 
 <section id="downloads" class="site-container section downloads">
@@ -8,6 +9,24 @@ import { releases, releasesUrl } from "../data/releases"
   <p class="body-copy intro">
     Free and open source. Bring your videos, subtitles, and curiosity.
   </p>
+  <p class="ai-reassurance">
+    Playback and subtitles are free with no account. For AI breakdowns, use your
+    own API key or try Neden Cloud.
+  </p>
+  <div class="mobile-desktop-hint">
+    <p>On your phone? Save this download page for your computer.</p>
+    <button
+      type="button"
+      class="copy-link-button"
+      data-copy-download-link="https://neden.hanifcarroll.com/#downloads"
+      data-track-event="copy_link_clicked"
+      data-track-location="home_downloads_mobile"
+    >
+      <Copy size={16} strokeWidth={1.75} aria-hidden="true" />
+      <span data-copy-label>Copy download link</span>
+    </button>
+    <span class="sr-only" role="status" aria-live="polite" data-copy-status></span>
+  </div>
   <div class="platforms">
     {releases.map((platform) => (
       <div class="platform">
@@ -63,13 +82,87 @@ import { releases, releasesUrl } from "../data/releases"
     </a>
   </p>
 </section>
+<script>
+  const copyButton = document.querySelector<HTMLButtonElement>("[data-copy-download-link]")
+  const copyLabel = copyButton?.querySelector<HTMLElement>("[data-copy-label]")
+  const copyStatus = document.querySelector<HTMLElement>("[data-copy-status]")
+  let resetTimer: number | undefined
+
+  async function copyText(text: string): Promise<boolean> {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text)
+        return true
+      } catch {
+        // Fall through to execCommand fallback.
+      }
+    }
+    const input = document.createElement("textarea")
+    input.value = text
+    input.setAttribute("readonly", "")
+    input.style.position = "fixed"
+    input.style.opacity = "0"
+    document.body.appendChild(input)
+    input.select()
+    const exec = Reflect.get(document, "execCommand")
+    const copied = typeof exec === "function" ? Boolean(exec.call(document, "copy")) : false
+    input.remove()
+    return copied
+  }
+
+  copyButton?.addEventListener("click", async () => {
+    const url = copyButton.dataset.copyDownloadLink || window.location.href
+    const ok = await copyText(url)
+    const message = ok ? "Link copied" : "Copy failed — copy URL from address bar"
+    if (copyLabel) copyLabel.textContent = ok ? "Link copied" : "Copy download link"
+    if (copyStatus) copyStatus.textContent = message
+    window.clearTimeout(resetTimer)
+    resetTimer = window.setTimeout(() => {
+      if (copyLabel) copyLabel.textContent = "Copy download link"
+      if (copyStatus) copyStatus.textContent = ""
+    }, 2500)
+  })
+</script>
 <style>
   .downloads {
     text-align: center;
     border-top: 1px solid var(--border);
   }
   .intro {
-    margin: 24px auto 56px;
+    margin: 24px auto 0;
+  }
+  .ai-reassurance {
+    max-width: 600px;
+    margin: 14px auto 48px;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--muted-foreground);
+  }
+  .mobile-desktop-hint {
+    display: none;
+  }
+  .copy-link-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 18px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--background);
+    color: var(--foreground);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease;
+  }
+  .copy-link-button:hover {
+    background: var(--muted);
+  }
+  .copy-link-button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
   .platforms {
     display: grid;
@@ -126,6 +219,23 @@ import { releases, releasesUrl } from "../data/releases"
     font-size: 14px;
   }
   @media (max-width: 760px) {
+    .mobile-desktop-hint {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      margin: 0 auto 28px;
+      padding: 16px 20px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--muted);
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--foreground);
+    }
+    .mobile-desktop-hint p {
+      margin: 0;
+    }
     .platforms {
       grid-template-columns: 1fr;
     }
@@ -137,7 +247,10 @@ import { releases, releasesUrl } from "../data/releases"
       border-top: 1px solid var(--border);
     }
     .intro {
-      margin-bottom: 24px;
+      margin-bottom: 0;
+    }
+    .ai-reassurance {
+      margin: 12px auto 24px;
     }
     .signing-callout {
       margin-top: 24px;
