@@ -1,5 +1,12 @@
 import { describe, expect, it } from "bun:test"
-import { isAnalyticsAllowed, sanitizeCaptureEvent, toOriginOnly } from "./analytics"
+import type { CaptureOptions } from "posthog-js"
+import {
+  OUTBOUND_CAPTURE_OPTIONS,
+  captureTrackedElementClick,
+  isAnalyticsAllowed,
+  sanitizeCaptureEvent,
+  toOriginOnly,
+} from "./analytics"
 import { buildUpstreamHeaders, handlePosthogProxy, resolvePosthogUpstream } from "../../worker"
 
 describe("neden website analytics", () => {
@@ -35,6 +42,42 @@ describe("neden website analytics", () => {
       false,
     )
     expect(isAnalyticsAllowed({ hostname: "neden.hanifcarroll.com", internalFlag: "1" })).toBe(false)
+  })
+
+  it("sends tracked outbound link clicks immediately via sendBeacon", () => {
+    const captured: Array<{
+      event: string
+      properties?: Record<string, string>
+      options?: CaptureOptions
+    }> = []
+
+    const sent = captureTrackedElementClick(
+      {
+        dataset: {
+          trackEvent: "download_clicked",
+          trackLocation: "home_downloads",
+          trackPlatform: "macos",
+        },
+      },
+      (event, properties, options) => {
+        captured.push({ event, properties, options })
+      },
+    )
+
+    expect(sent).toBe(true)
+    expect(captured).toEqual([
+      {
+        event: "download_clicked",
+        properties: { location: "home_downloads", platform: "macos" },
+        options: OUTBOUND_CAPTURE_OPTIONS,
+      },
+    ])
+    expect(OUTBOUND_CAPTURE_OPTIONS).toEqual({
+      send_instantly: true,
+      transport: "sendBeacon",
+    })
+
+    expect(captureTrackedElementClick({ dataset: {} }, () => {})).toBe(false)
   })
 
   it("routes /_m/* upstream, strips cookie/auth/origin/referer and set-cookie, and rejects 405", async () => {
