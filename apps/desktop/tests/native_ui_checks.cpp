@@ -451,10 +451,20 @@ private slots:
         auto *subtitle = visualItem(window->contentItem(), "primarySubtitleText");
         QVERIFY(subtitle);
         const auto verbOffset = cue.indexOf("okumadıysam") + 2;
-        QTRY_VERIFY(subtitle->isVisible() &&
-                    QRect(QPoint(), window->size()).contains(wordPoint(subtitle, verbOffset)));
+        auto *editor = subtitle->property("editor").value<QQuickItem *>();
+        QVERIFY(editor);
+        const auto wordReady = [&] {
+            const auto point = wordPoint(subtitle, verbOffset);
+            return subtitle->isVisible() && !point.isNull() &&
+                QRect(QPoint(), window->size()).contains(point) &&
+                editor->contains(editor->mapFromScene(point));
+        };
+        QTRY_VERIFY(wordReady());
+        const auto verbPoint = wordPoint(subtitle, verbOffset);
+        QTest::mouseMove(window, verbPoint);
+        QTRY_VERIFY(visualItem(subtitle, "subtitleWordHover"));
         server.holdFirstWordBatch = true;
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, wordPoint(subtitle, verbOffset));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, verbPoint);
         QTRY_COMPARE(study->words()->state(), QString("complete"));
         QVERIFY(server.heldWordBatch);
         auto *card = visualItem(window->contentItem(), "wordMeaningCard");
@@ -467,10 +477,11 @@ private slots:
         auto *meaning = visualItem(card, "wordContextMeaning");
         auto *details = visualItem(card, "wordDetailsButton");
         QVERIFY(meaning && details);
-        QVERIFY(row->mapToItem(card, QPointF()).y() >=
-                meaning->mapToItem(card, QPointF()).y() + meaning->height());
-        QVERIFY(details->mapToItem(card, QPointF()).y() >=
-                row->mapToItem(card, QPointF()).y() + row->height());
+        QTRY_VERIFY(row->height() > 0 && meaning->height() > 0 &&
+                    row->mapToItem(card, QPointF()).y() >=
+                    meaning->mapToItem(card, QPointF()).y() + meaning->height());
+        QTRY_VERIFY(details->mapToItem(card, QPointF()).y() >=
+                    row->mapToItem(card, QPointF()).y() + row->height());
         saveGlossProof(card, "card.png");
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                           wordPoint(subtitle, cue.indexOf("gazetedir") + 2));
@@ -499,21 +510,25 @@ private slots:
         session->lookupWordAt(longWord + ".", 2);
         QTRY_COMPARE(study->words()->state(), QString("complete"));
         QTRY_COMPARE(shownGlossParts(row).size(), 12);
-        QSet<qreal> linePositions;
-        for (auto *part : shownGlossParts(row)) {
-            QVERIFY(part->x() >= 0 && part->x() + part->width() <= row->width());
-            QVERIFY(part->y() >= 0 && part->y() + part->height() <= row->height());
-            linePositions.insert(part->y());
-        }
-        QCOMPARE(linePositions.size(), 2);
+        const auto wrappedRowsFit = [&] {
+            QSet<qreal> linePositions;
+            for (auto *part : shownGlossParts(row)) {
+                if (part->width() <= 0 || part->height() <= 0 || part->x() < 0 || part->y() < 0 ||
+                    part->x() + part->width() > row->width() || part->y() + part->height() > row->height())
+                    return false;
+                linePositions.insert(part->y());
+            }
+            return linePositions.size() == 2;
+        };
+        QTRY_VERIFY(wrappedRowsFit());
         auto *headword = visualItem(card, "wordHeadword");
         auto *close = visualItem(card, "closeWordCardButton");
         QVERIFY(headword && close);
-        QVERIFY(headword->property("lineCount").toInt() > 1);
-        QVERIFY(headword->mapToItem(card, QPointF(headword->width(), 0)).x() <=
-                close->mapToItem(card, QPointF()).x());
-        QVERIFY(details->mapToItem(card, QPointF()).y() >=
-                row->mapToItem(card, QPointF()).y() + row->height());
+        QTRY_VERIFY(headword->property("lineCount").toInt() > 1);
+        QTRY_VERIFY(headword->mapToItem(card, QPointF(headword->width(), 0)).x() <=
+                    close->mapToItem(card, QPointF()).x());
+        QTRY_VERIFY(details->mapToItem(card, QPointF()).y() >=
+                    row->mapToItem(card, QPointF()).y() + row->height());
         saveGlossProof(card, "card-long.png");
     }
 
